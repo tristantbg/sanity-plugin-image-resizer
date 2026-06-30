@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   Badge,
   Box,
@@ -19,41 +20,45 @@ import {
 } from '../../helpers'
 import { imageResizerLocaleNamespace } from '../../i18n'
 
-/** Human-readable size limit for display purposes */
-const MAX_SIZE_MB = IMAGE_MAX_SIZE / 1024 / 1024
-
 /** Builds a human-readable label for the format violation badge. */
 function formatViolationLabel(
+  asset: ImageAsset,
   settings: ConversionSettings,
   t: (key: string) => string
 ): string {
   const parts: string[] = []
-  parts.push(
-    settings.tiffToJpg
-      ? t('violation.tiff-to-jpg')
-      : t('violation.tiff-to-webp')
-  )
-  if (settings.pngToWebp) parts.push(t('violation.png-to-webp'))
+  if (asset.mimeType === 'image/tiff') {
+    parts.push(
+      settings.tiffToJpg
+        ? t('violation.tiff-to-jpg')
+        : t('violation.tiff-to-webp')
+    )
+  }
+  if (settings.pngToWebp && asset.mimeType === 'image/png') {
+    parts.push(t('violation.png-to-webp'))
+  }
   return parts.join(', ')
 }
 
 /** Displays a caution badge indicating which constraint was violated. */
 function ViolationBadge({
+  asset,
   type,
   settings,
   t,
 }: {
+  asset: ImageAsset
   type: Violation
   settings: ConversionSettings
   t: (key: string, params?: Record<string, unknown>) => string
 }) {
   let label: string
   if (type === 'format') {
-    label = formatViolationLabel(settings, t)
+    label = formatViolationLabel(asset, settings, t)
   } else if (type === 'width') {
     label = t('violation.width', { maxWidth: IMAGE_MAX_WIDTH })
   } else {
-    label = t('violation.size', { maxSize: MAX_SIZE_MB })
+    label = t('violation.size', { maxSize: IMAGE_MAX_SIZE / 1024 / 1024 })
   }
   return (
     <Badge tone="caution" size={1}>
@@ -77,7 +82,7 @@ function statusTone(status: ProcessStatus) {
 }
 
 /** Renders a single asset row with thumbnail, info, badges and action button. */
-export function AssetCard({
+function AssetCardComponent({
   asset,
   onProcess,
   settings,
@@ -87,7 +92,7 @@ export function AssetCard({
   settings: ConversionSettings
 }) {
   const { t } = useTranslation(imageResizerLocaleNamespace)
-  const isDone = asset.status === 'done' && asset.newUrl
+  const isDone = asset.status === 'done' && Boolean(asset.newUrl)
   const thumbUrl = isDone ? asset.newUrl! : asset.url
   const sizeReduction =
     isDone && asset.newSize != null
@@ -96,16 +101,18 @@ export function AssetCard({
 
   return (
     <Card
-      key={asset._id}
       tone={statusTone(asset.status)}
-      style={{ width: 'calc(100vw - 1.25rem * 2)' }}
+      padding={3}
+      radius={2}
+      border
+      style={{ width: '100%' }}
     >
       <Flex gap={3} align="center">
         {/* Thumbnail — 64×64 with 2× source for retina */}
         <Box style={{ width: 64, height: 64, flexShrink: 0 }}>
           <img
             src={`${thumbUrl}?w=128&h=128&fit=crop&auto=format`}
-            alt=""
+            alt={asset.originalFilename || ''}
             loading="lazy"
             style={{
               width: 64,
@@ -119,7 +126,7 @@ export function AssetCard({
         {/* File info + violation badges */}
         <Stack space={2} style={{ flex: 1, minWidth: 0 }}>
           <Box style={{ width: '100%', minWidth: 0 }}>
-            <Text size={1} weight="semibold">
+            <Text size={1} weight="semibold" textOverflow="ellipsis">
               {isDone
                 ? asset.newFilename || asset.originalFilename || asset._id
                 : asset.originalFilename || asset._id}
@@ -138,22 +145,28 @@ export function AssetCard({
                   width: asset.newWidth,
                 })}
               </Text>
-              <Flex gap={2} wrap="wrap">
-                {asset.newWidth != null && asset.newWidth < asset.width && (
+              {asset.newWidth != null && asset.newWidth < asset.width && (
+                <Flex gap={2} wrap="wrap">
                   <Badge tone="positive" size={1}>
                     {t('asset.width-reduced', {
                       oldWidth: asset.width,
                       newWidth: asset.newWidth,
                     })}
                   </Badge>
-                )}
-              </Flex>
+                </Flex>
+              )}
             </>
           ) : (
             <>
               <Flex gap={2} wrap="wrap">
                 {asset.violations.map((v) => (
-                  <ViolationBadge key={v} type={v} settings={settings} t={t} />
+                  <ViolationBadge
+                    key={v}
+                    asset={asset}
+                    type={v}
+                    settings={settings}
+                    t={t}
+                  />
                 ))}
               </Flex>
               <Text size={1} muted style={{ wordBreak: 'break-word' }}>
@@ -164,14 +177,8 @@ export function AssetCard({
               </Text>
             </>
           )}
-          {asset.status === 'error' && (
-            <Text
-              size={1}
-              style={{
-                color: 'var(--card-badge-critical-dot-color)',
-                wordBreak: 'break-word',
-              }}
-            >
+          {asset.status === 'error' && asset.error && (
+            <Text size={1} accent style={{ wordBreak: 'break-word' }}>
               {asset.error}
             </Text>
           )}
@@ -204,3 +211,9 @@ export function AssetCard({
     </Card>
   )
 }
+
+/**
+ * Memoised so a status change on one asset doesn't re-render every other row
+ * in the list (the batch loop updates assets one at a time).
+ */
+export const AssetCard = memo(AssetCardComponent)

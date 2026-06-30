@@ -19,11 +19,13 @@ import { CogIcon } from '@sanity/icons'
 import {
   type ConversionSettings,
   type ImageAsset,
+  API_VERSION,
   CONCURRENCY,
   DEFAULT_SETTINGS,
   IMAGE_MAX_SIZE,
   IMAGE_MAX_WIDTH,
   buildReplacementPatch,
+  buildScanFilter,
   copyAssetMetadata,
   getViolations,
   processImage,
@@ -31,10 +33,12 @@ import {
 import { AssetCard } from './components/AssetCard'
 import { imageResizerLocaleNamespace } from '../i18n'
 
-/** Human-readable size limit for display purposes */
-const MAX_SIZE_MB = IMAGE_MAX_SIZE / 1024 / 1024
+/** Max number of assets fetched per scan (largest first). */
+const SCAN_LIMIT = 500
 
 const KV_SETTINGS_KEY = 'image-resizer-settings'
+
+const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1)
 
 function loadSettings(): ConversionSettings {
   try {
@@ -60,17 +64,25 @@ function loadSettings(): ConversionSettings {
 
 /**
  * Studio tool that scans all image assets for constraint violations
- * (TIFF format, oversized width/filesize) and lets editors batch-resize
- * them in-place — re-encoding, resizing and re-linking references.
+ * (TIFF format, oversized filesize, and over-wide images that are *also*
+ * heavy) and lets editors batch-resize them in-place — re-encoding,
+ * resizing and re-linking references.
  */
 export function ImageResizerView() {
-  const client = useClient({ apiVersion: '2025-02-19' })
+  const client = useClient({ apiVersion: API_VERSION })
   const { t } = useTranslation(imageResizerLocaleNamespace)
   const [assets, setAssets] = useState<ImageAsset[]>([])
   const [loading, setLoading] = useState(true)
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [totalMatches, setTotalMatches] = useState(0)
   const [processingAll, setProcessingAll] = useState(false)
+  const [batchTotal, setBatchTotal] = useState(0)
   const [settings, setSettings] = useState<ConversionSettings>(loadSettings)
   const [showSettings, setShowSettings] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
+
+  /** Human-readable size limit, recomputed at render so config changes apply. */
+  const maxSizeMb = IMAGE_MAX_SIZE / 1024 / 1024
 
   /** Wraps setSettings to also persist to localStorage. */
   const updateSettings = useCallback(
@@ -93,6 +105,9 @@ export function ImageResizerView() {
   // Cancellation flag — checked between items in the batch loop
   const cancelRef = useRef(false)
 
+  // Ids included in the current batch run (drives the progress bar)
+  const batchIdsRef = useRef<Set<string>>(new Set())
+
   // Ref mirrors counts.processing for use inside non-React callbacks
   const processingCountRef = useRef(0)
   // Ref for the i18n confirm message, updated reactively
@@ -100,21 +115,31 @@ export function ImageResizerView() {
 
   // ── data fetching ───────────────────────────────────────────────────────
 
-  /** Fetches all image assets that violate at least one constraint. */
+  /** Fetches the image assets worth processing (largest first). */
   const fetchAssets = useCallback(async () => {
     setLoading(true)
+    setScanError(null)
     try {
-      const raw = await client.fetch<
-        Omit<ImageAsset, 'violations' | 'status'>[]
-      >(
-        `*[_type == "sanity.imageAsset" && (
-            mimeType == "image/tiff" ||
-            metadata.dimensions.width > ${IMAGE_MAX_WIDTH} ||
-            size > ${IMAGE_MAX_SIZE}
-          )] | order(size desc) [0...500] {
+      const filter = buildScanFilter(settings)
+      // The list is essential; the count only feeds the truncation banner, so a
+      // failing count must never blank an otherwise-successful scan.
+      const [listRes, countRes] = await Promise.allSettled([
+        client.fetch<Omit<ImageAsset, 'violations' | 'status'>[]>(
+          `*[_type == "sanity.imageAsset" && (${filter})] | order(size desc) [0...${SCAN_LIMIT}] {
             _id, url, originalFilename, mimeType, size,
             "width": metadata.dimensions.width
           }`
+        ),
+        client.fetch<number>(
+          `count(*[_type == "sanity.imageAsset" && (${filter})])`
+        ),
+      ])
+      if (listRes.status === 'rejected') throw listRes.reason
+      const raw = listRes.value
+      setTotalMatches(
+        countRes.status === 'fulfilled'
+          ? (countRes.value ?? raw.length)
+          : raw.length
       )
       setAssets(
         raw.map((a) => ({
@@ -123,6 +148,10 @@ export function ImageResizerView() {
           status: 'idle',
         }))
       )
+    } catch (err: unknown) {
+      setScanError(err instanceof Error ? err.message : String(err))
+      setAssets([])
+      setTotalMatches(0)
     } finally {
       setLoading(false)
     }
@@ -146,9 +175,9 @@ export function ImageResizerView() {
   /**
    * Processes one asset end-to-end:
    * 1. Re-encode / resize via Sanity Image API transformations
-   * 2. Upload the transformed image as a new asset
-   * 3. Find & patch all documents that reference the old asset
-   * 4. Delete the old asset
+   * 2. Upload the transformed image as a new asset (+ copy metadata)
+   * 3. Re-link every referencing document in a single atomic transaction
+   * 4. Delete the old asset once it is no longer referenced
    */
   const processAsset = useCallback(
     async (asset: ImageAsset) => {
@@ -163,11 +192,19 @@ export function ImageResizerView() {
           settings
         )
 
-        // Skip replacement if the new file is bigger than the original
-        if (blob.size >= asset.size) {
+        // Skip only when filesize is the *sole* reason to process and the
+        // re-encode didn't actually shrink it. Format/width conversions are
+        // worth keeping even at equal size (processImage already guarantees
+        // the result is within the size budget).
+        const sizeOnly =
+          asset.violations.length === 1 && asset.violations[0] === 'size'
+        if (sizeOnly && blob.size >= asset.size) {
           updateAsset(asset._id, {
             status: 'error',
-            error: `Skipped: resized file (${(blob.size / 1024 / 1024).toFixed(1)} MB) is not smaller than original (${(asset.size / 1024 / 1024).toFixed(1)} MB)`,
+            error: t('asset.skip-not-smaller', {
+              newSize: mb(blob.size),
+              oldSize: mb(asset.size),
+            }),
           })
           return
         }
@@ -180,51 +217,56 @@ export function ImageResizerView() {
           contentType: `image/${outFormat}`,
         })
 
-        // 2b — Copy metadata (tags, alt text, credits, etc.) to the new asset
-        await copyAssetMetadata(client, asset._id, newAsset._id)
+        // 2b — Copy metadata to the new asset and fetch all referencing
+        //      documents concurrently (independent operations).
+        const [refDocs] = await Promise.all([
+          client.fetch<{ _id: string; [k: string]: unknown }[]>(
+            `*[references($id)]`,
+            { id: asset._id }
+          ),
+          copyAssetMetadata(client, asset._id, newAsset._id),
+        ])
 
-        // 3 — Re-link all referencing documents
-        const refs = await client.fetch<{ _id: string }[]>(
-          `*[references($id)]{ _id }`,
-          { id: asset._id }
-        )
-
-        for (const { _id } of refs) {
-          const doc = await client.getDocument(_id)
-          if (!doc) continue
-          const patch = buildReplacementPatch(doc, asset._id, newAsset._id)
-          if (Object.keys(patch).length > 0) {
-            await client.patch(_id).set(patch).commit()
+        // 3 — Re-link every referencing document in one atomic transaction
+        if (refDocs.length > 0) {
+          const tx = client.transaction()
+          let patched = 0
+          for (const doc of refDocs) {
+            const patch = buildReplacementPatch(doc, asset._id, newAsset._id)
+            if (Object.keys(patch).length > 0) {
+              tx.patch(doc._id, { set: patch })
+              patched++
+            }
           }
+          if (patched > 0) await tx.commit()
         }
 
-        // 4 — Delete the old asset now that all references point to the new one
-        await client.delete(asset._id)
-
-        // Fetch the new asset's metadata for display
-        const newMeta = await client.fetch<{
-          url: string
-          size: number
-          width: number
-          originalFilename: string
-        }>(
-          `*[_id == $id][0]{ url, size, originalFilename, "width": metadata.dimensions.width }`,
-          { id: newAsset._id }
-        )
-
-        updateAsset(asset._id, {
+        const result: Partial<ImageAsset> = {
           status: 'done',
-          newUrl: newMeta?.url ?? newAsset.url,
-          newSize: newMeta?.size ?? blob.size,
-          newWidth: newMeta?.width ?? Math.min(asset.width, IMAGE_MAX_WIDTH),
-          newFilename: newMeta?.originalFilename ?? `${baseName}.${outFormat}`,
-        })
+          newUrl: newAsset.url,
+          newSize: blob.size,
+          newWidth: Math.min(asset.width, IMAGE_MAX_WIDTH),
+          newFilename: `${baseName}.${outFormat}`,
+        }
+
+        // 4 — Delete the old asset. Sanity refuses to delete an asset that is
+        //     still referenced, so a leftover reference can never be orphaned:
+        //     we keep the old asset and surface a warning instead.
+        try {
+          await client.delete(asset._id)
+          updateAsset(asset._id, result)
+        } catch {
+          updateAsset(asset._id, {
+            status: 'error',
+            error: t('asset.refs-remaining'),
+          })
+        }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err)
         updateAsset(asset._id, { status: 'error', error: message })
       }
     },
-    [client, updateAsset, settings]
+    [client, updateAsset, settings, t]
   )
 
   // ── batch processing ────────────────────────────────────────────────────
@@ -235,10 +277,14 @@ export function ImageResizerView() {
    */
   const processAll = useCallback(async () => {
     cancelRef.current = false
-    setProcessingAll(true)
     const pending = assetsRef.current.filter(
       (a) => a.status === 'idle' || a.status === 'error'
     )
+    if (pending.length === 0) return
+
+    batchIdsRef.current = new Set(pending.map((a) => a._id))
+    setBatchTotal(pending.length)
+    setProcessingAll(true)
 
     let idx = 0
     const next = async (): Promise<void> => {
@@ -262,16 +308,47 @@ export function ImageResizerView() {
 
   // ── derived state (memoised) ────────────────────────────────────────────
 
-  /** Aggregated status counts used for badges and conditional rendering. */
-  const counts = useMemo(
-    () => ({
-      pending: assets.filter((a) => a.status === 'idle').length,
-      processing: assets.filter((a) => a.status === 'processing').length,
-      done: assets.filter((a) => a.status === 'done').length,
-      error: assets.filter((a) => a.status === 'error').length,
-    }),
+  /** Aggregated counts + totals computed in a single pass. */
+  const counts = useMemo(() => {
+    const acc = {
+      pending: 0,
+      processing: 0,
+      done: 0,
+      error: 0,
+      flaggedBytes: 0,
+      reclaimedBytes: 0,
+    }
+    for (const a of assets) {
+      if (a.status === 'idle') acc.pending++
+      else if (a.status === 'processing') acc.processing++
+      else if (a.status === 'done') {
+        acc.done++
+        if (a.newSize != null)
+          acc.reclaimedBytes += Math.max(0, a.size - a.newSize)
+      } else if (a.status === 'error') acc.error++
+      acc.flaggedBytes += a.size
+    }
+    return acc
+  }, [assets])
+
+  /** Completed items within the current batch run (for the progress bar). */
+  const batchDone = useMemo(
+    () =>
+      assets.filter(
+        (a) =>
+          batchIdsRef.current.has(a._id) &&
+          (a.status === 'done' || a.status === 'error')
+      ).length,
     [assets]
   )
+
+  const batchPct =
+    batchTotal > 0
+      ? Math.min(100, Math.round((batchDone / batchTotal) * 100))
+      : 0
+
+  /** Assets a batch run would act on: idle plus previously failed (retry). */
+  const actionable = counts.pending + counts.error
 
   // ── navigation guards ───────────────────────────────────────────────────
 
@@ -319,12 +396,10 @@ export function ImageResizerView() {
 
   // ── render ──────────────────────────────────────────────────────────────
 
+  const isTruncated = totalMatches > assets.length
+
   return (
-    <Container
-      width={4}
-      padding={4}
-      style={{ width: 'calc(100vw - 1.25rem * 2)' }}
-    >
+    <Container width={4} padding={4} sizing="border">
       <Stack space={5}>
         {/* ── Header ─────────────────────────────────────────────────── */}
         <Flex align="flex-start" justify="space-between" gap={4} wrap="wrap">
@@ -337,7 +412,7 @@ export function ImageResizerView() {
             >
               {t('header.description', {
                 maxWidth: IMAGE_MAX_WIDTH,
-                maxSize: MAX_SIZE_MB,
+                maxSize: maxSizeMb,
               })}
             </Card>
           </Stack>
@@ -345,6 +420,8 @@ export function ImageResizerView() {
             <Button
               icon={CogIcon}
               mode="ghost"
+              aria-label={t('action.settings')}
+              title={t('action.settings')}
               onClick={() => setShowSettings(true)}
               disabled={processingAll}
             />
@@ -354,11 +431,11 @@ export function ImageResizerView() {
               onClick={fetchAssets}
               disabled={loading || processingAll}
             />
-            {counts.pending > 0 && counts.processing === 0 && (
+            {actionable > 0 && counts.processing === 0 && (
               <Button
-                text={t('action.process-all', { count: counts.pending })}
+                text={t('action.process-all', { count: actionable })}
                 tone="primary"
-                onClick={processAll}
+                onClick={() => setShowConfirm(true)}
                 disabled={loading}
               />
             )}
@@ -374,38 +451,100 @@ export function ImageResizerView() {
           </Flex>
         </Flex>
 
-        {/* ── Status badges ──────────────────────────────────────────── */}
+        {/* ── Status badges + totals ─────────────────────────────────── */}
         {!loading && assets.length > 0 && (
-          <Flex gap={3} wrap="wrap">
-            {counts.pending > 0 && (
-              <Badge tone="caution">
-                {t('status.pending', { count: counts.pending })}
-              </Badge>
-            )}
-            {counts.processing > 0 && (
-              <Badge tone="primary">
-                {t('status.processing', { count: counts.processing })}
-              </Badge>
-            )}
-            {counts.done > 0 && (
-              <Badge tone="positive">
-                {t('status.done', { count: counts.done })}
-              </Badge>
-            )}
-            {counts.error > 0 && (
-              <Badge tone="critical">
-                {t('status.failed', { count: counts.error })}
-              </Badge>
-            )}
-          </Flex>
+          <Stack space={3}>
+            <Flex gap={3} wrap="wrap" align="center">
+              {counts.pending > 0 && (
+                <Badge tone="caution">
+                  {t('status.pending', { count: counts.pending })}
+                </Badge>
+              )}
+              {counts.processing > 0 && (
+                <Badge tone="primary">
+                  {t('status.processing', { count: counts.processing })}
+                </Badge>
+              )}
+              {counts.done > 0 && (
+                <Badge tone="positive">
+                  {t('status.done', { count: counts.done })}
+                </Badge>
+              )}
+              {counts.error > 0 && (
+                <Badge tone="critical">
+                  {t('status.failed', { count: counts.error })}
+                </Badge>
+              )}
+            </Flex>
+            <Flex gap={3} wrap="wrap">
+              <Text size={1} muted>
+                {t('totals.flagged', {
+                  size: mb(counts.flaggedBytes),
+                  count: assets.length,
+                })}
+              </Text>
+              {counts.reclaimedBytes > 0 && (
+                <Text size={1} muted>
+                  {t('totals.reclaimed', { size: mb(counts.reclaimedBytes) })}
+                </Text>
+              )}
+            </Flex>
+          </Stack>
         )}
 
-        {/* ── Asset list ─────────────────────────────────────────────── */}
+        {/* ── Batch progress bar ─────────────────────────────────────── */}
+        {processingAll && batchTotal > 0 && (
+          <Stack space={2}>
+            <Flex justify="space-between">
+              <Text size={1} muted>
+                {t('progress.batch', { done: batchDone, total: batchTotal })}
+              </Text>
+              <Text size={1} muted>
+                {batchPct}%
+              </Text>
+            </Flex>
+            <Card
+              radius={2}
+              tone="transparent"
+              shadow={1}
+              style={{ height: 8, overflow: 'hidden' }}
+            >
+              <Card
+                tone="primary"
+                style={{
+                  height: '100%',
+                  width: `${batchPct}%`,
+                  transition: 'width 200ms ease',
+                }}
+              />
+            </Card>
+          </Stack>
+        )}
+
+        {/* ── Truncation notice ──────────────────────────────────────── */}
+        {!loading && isTruncated && (
+          <Card padding={3} radius={2} tone="caution" border>
+            <Text size={1}>
+              {t('state.truncated', {
+                shown: assets.length,
+                total: totalMatches,
+              })}
+            </Text>
+          </Card>
+        )}
+
+        {/* ── Asset list / states ────────────────────────────────────── */}
         {loading ? (
           <Flex padding={6} justify="center" align="center" gap={3}>
             <Spinner />
             <Text muted>{t('state.scanning')}</Text>
           </Flex>
+        ) : scanError ? (
+          <Card padding={5} radius={2} tone="critical" border>
+            <Text align="center">
+              {t('state.scan-error', { message: scanError })}
+            </Text>
+          </Card>
         ) : assets.length === 0 ? (
           <Card padding={5} radius={2} tone="positive" border>
             <Text align="center">{t('state.all-good')}</Text>
@@ -423,6 +562,39 @@ export function ImageResizerView() {
           </Stack>
         )}
       </Stack>
+
+      {/* ── Confirmation dialog ────────────────────────────────────── */}
+      {showConfirm && (
+        <Dialog
+          id="image-resizer-confirm"
+          header={t('confirm.title')}
+          onClose={() => setShowConfirm(false)}
+          width={1}
+          footer={
+            <Box padding={3}>
+              <Flex gap={2} justify="flex-end">
+                <Button
+                  text={t('confirm.cancel')}
+                  mode="ghost"
+                  onClick={() => setShowConfirm(false)}
+                />
+                <Button
+                  text={t('confirm.confirm')}
+                  tone="critical"
+                  onClick={() => {
+                    setShowConfirm(false)
+                    processAll()
+                  }}
+                />
+              </Flex>
+            </Box>
+          }
+        >
+          <Box padding={4}>
+            <Text>{t('confirm.body', { count: actionable })}</Text>
+          </Box>
+        </Dialog>
+      )}
 
       {/* ── Settings dialog ────────────────────────────────────────── */}
       {showSettings && (

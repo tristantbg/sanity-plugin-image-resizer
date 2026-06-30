@@ -2,15 +2,15 @@
 
 > This is a **Sanity Studio v3** plugin.
 
-Batch-resize image assets in your Sanity dataset. Scans all `sanity.imageAsset` documents for constraint violations (TIFF format, oversized width or filesize) and lets editors resize, compress and convert them in-place — re-encoding via the Sanity Image API, uploading the resized version, re-linking all references and cleaning up the old asset.
+Batch-resize image assets in your Sanity dataset. Scans all `sanity.imageAsset` documents for assets worth optimising (TIFF format, or files over the size budget) and lets editors resize, compress and convert them in-place — re-encoding via the Sanity Image API, uploading the resized version, re-linking all references atomically and cleaning up the old asset.
 
 ## Features
 
 - **Format conversion** — TIFF → WebP (or JPG), optional PNG → WebP
-- **Resize** — caps images to a configurable max width
+- **Smart resize** — caps over-wide images to a max width, but only when the asset is already being re-encoded (a wide-yet-light image is served resized by the CDN, so it is skipped)
 - **Compress** — progressively lowers quality until the file fits within the size budget
-- **Batch processing** — process all violating assets in parallel
-- **Reference patching** — automatically updates every document referencing the old asset
+- **Batch processing** — process all flagged assets in parallel, with a confirmation step, live progress bar and reclaimed-space totals
+- **Atomic reference patching** — re-links every referencing document in a single transaction and only deletes the original once it is no longer referenced (so links can never be orphaned)
 - **Configurable** — override accepted types, max size and max width from plugin config
 - **Validation helper** — export a `validateImageSize` custom validator for your schemas
 
