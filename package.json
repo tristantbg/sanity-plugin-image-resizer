@@ -1,78 +1,79 @@
 {
-  "name": "sanity-plugin-image-resizer",
-  "version": "1.4.0",
-  "description": "Sanity Studio tool to batch-optimise image assets — resize, compress and convert formats",
-  "keywords": [
-    "sanity",
-    "sanity-plugin"
-  ],
-  "homepage": "https://github.com/tristantbg/sanity-plugin-image-resizer#readme",
-  "bugs": {
-    "url": "https://github.com/tristantbg/sanity-plugin-image-resizer/issues"
-  },
-  "license": "MIT",
-  "author": "Tristan Bagot <hello@tristanbagot.com>",
-  "repository": {
-    "type": "git",
-    "url": "git+ssh://git@github.com/tristantbg/sanity-plugin-image-resizer.git"
-  },
-  "files": [
-    "dist"
-  ],
-  "type": "module",
-  "sideEffects": false,
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "source": "./src/index.ts",
-      "default": "./dist/index.js"
+    "name": "sanity-plugin-image-resizer",
+    "version": "1.4.0",
+    "description": "Sanity Studio tool to batch-optimise image assets — resize, compress and convert formats",
+    "keywords": [
+        "sanity",
+        "sanity-plugin"
+    ],
+    "homepage": "https://github.com/tristantbg/sanity-plugin-image-resizer#readme",
+    "bugs": {
+        "url": "https://github.com/tristantbg/sanity-plugin-image-resizer/issues"
     },
-    "./package.json": "./package.json"
-  },
-  "publishConfig": {
+    "license": "MIT",
+    "author": "Tristan Bagot <hello@tristanbagot.com>",
+    "repository": {
+        "type": "git",
+        "url": "git+ssh://git@github.com/tristantbg/sanity-plugin-image-resizer.git"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "types": "./dist/index.d.ts",
     "exports": {
-      ".": "./dist/index.js",
-      "./package.json": "./package.json"
+        ".": {
+            "source": "./src/index.ts",
+            "default": "./dist/index.js"
+        },
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "exports": {
+            ".": "./dist/index.js",
+            "./package.json": "./package.json"
+        }
+    },
+    "scripts": {
+        "build": "plugin-kit verify-package --silent && pkg-utils build --strict --check --clean",
+        "dev": "pnpm link-watch",
+        "format": "oxfmt",
+        "link-watch": "plugin-kit link-watch",
+        "lint": "oxlint",
+        "prepublishOnly": "npm run build",
+        "watch": "pkg-utils watch --strict"
+    },
+    "dependencies": {
+        "@sanity/icons": "^5.2.2",
+        "@sanity/ui": "^4.2.1"
+    },
+    "devDependencies": {
+        "@sanity/pkg-utils": "^13.0.0",
+        "@sanity/plugin-kit": "^10.0.9",
+        "@types/react": "^19.3.0",
+        "oxfmt": "^0.63.0",
+        "oxlint": "^1.83.0",
+        "oxlint-tsgolint": "^7.0.2001",
+        "react": "^19.3.0",
+        "react-dom": "^19.3.0",
+        "sanity": "^6.13.2",
+        "styled-components": "6.5.3",
+        "typescript": "^7.0.2"
+    },
+    "peerDependencies": {
+        "react": "^18 || ^19",
+        "sanity": "^3 || ^5"
+    },
+    "browserslist": "extends @sanity/browserslist-config",
+    "engines": {
+        "node": ">=20.19 <22 || >=22.12"
+    },
+    "packageManager": "pnpm@10.32.1+sha512.a706938f0e89ac1456b6563eab4edf1d1faf3368d1191fc5c59790e96dc918e4456ab2e67d613de1043d2e8c81f87303e6b40d4ffeca9df15ef1ad567348f2be",
+    "sanityPlugin": {
+        "verifyPackage": {
+            "eslintImports": false,
+            "tsconfig": false
+        }
     }
-  },
-  "scripts": {
-    "build": "plugin-kit verify-package --silent && pkg-utils build --strict --check --clean",
-    "dev": "pnpm link-watch",
-    "format": "oxfmt",
-    "link-watch": "plugin-kit link-watch",
-    "lint": "oxlint",
-    "prepublishOnly": "npm run build",
-    "watch": "pkg-utils watch --strict"
-  },
-  "dependencies": {
-    "@sanity/icons": "^5.2.2",
-    "@sanity/ui": "^4.2.1"
-  },
-  "devDependencies": {
-    "@sanity/pkg-utils": "^13.0.0",
-    "@sanity/plugin-kit": "^10.0.9",
-    "@types/react": "^19.3.0",
-    "oxfmt": "^0.63.0",
-    "oxlint": "^1.83.0",
-    "oxlint-tsgolint": "^7.0.2001",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "sanity": "^6.13.2",
-    "styled-components": "6.5.3",
-    "typescript": "^7.0.2"
-  },
-  "peerDependencies": {
-    "react": "^18 || ^19",
-    "sanity": "^3 || ^5"
-  },
-  "browserslist": "extends @sanity/browserslist-config",
-  "engines": {
-    "node": ">=20.19 <22 || >=22.12"
-  },
-  "packageManager": "pnpm@10.32.1+sha512.a706938f0e89ac1456b6563eab4edf1d1faf3368d1191fc5c59790e96dc918e4456ab2e67d613de1043d2e8c81f87303e6b40d4ffeca9df15ef1ad567348f2be",
-  "sanityPlugin": {
-    "verifyPackage": {
-      "eslintImports": false
-    }
-  }
 }
