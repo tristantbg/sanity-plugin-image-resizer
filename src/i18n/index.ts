@@ -1,4 +1,4 @@
-import { defineLocaleResourceBundle } from 'sanity'
+import {defineLocaleResourceBundle} from 'sanity'
 
 export const imageResizerLocaleNamespace = 'image-resizer'
 

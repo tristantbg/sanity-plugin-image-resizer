@@ -6,7 +6,7 @@ Batch-resize image assets in your Sanity dataset. Scans all `sanity.imageAsset` 
 
 ## Features
 
-- **Format conversion** — TIFF → WebP (or JPG), optional PNG → WebP
+- **Format conversion** — TIFF → WebP (or JPG), optional PNG → WebP and JPG → WebP
 - **Smart resize** — caps over-wide images to a max width, but only when the asset is already being re-encoded (a wide-yet-light image is served resized by the CDN, so it is skipped)
 - **Compress** — progressively lowers quality until the file fits within the size budget
 - **Batch processing** — process all flagged assets in parallel, with a confirmation step, live progress bar and reclaimed-space totals
@@ -25,8 +25,8 @@ npm install sanity-plugin-image-resizer
 Add it as a plugin in `sanity.config.ts` (or .js):
 
 ```ts
-import { defineConfig } from 'sanity'
-import { imageResizerPlugin } from 'sanity-plugin-image-resizer'
+import {defineConfig} from 'sanity'
+import {imageResizerPlugin} from 'sanity-plugin-image-resizer'
 
 export default defineConfig({
   // ...
@@ -46,8 +46,8 @@ export default defineConfig({
 The plugin exports a `validateImageSize` custom validator you can attach to any image field to enforce the same constraints at document level:
 
 ```ts
-import { defineType, defineField } from 'sanity'
-import { validateImageSize } from 'sanity-plugin-image-resizer'
+import {defineType, defineField} from 'sanity'
+import {validateImageSize} from 'sanity-plugin-image-resizer'
 
 export default defineType({
   name: 'myDocument',
@@ -68,7 +68,7 @@ export default defineType({
 2. Navigate to the **Image Resizer** tool in the Studio sidebar.
 3. The tool automatically scans all image assets and shows those violating constraints.
 4. Click **Process All** to batch-resize, or process individual assets.
-5. Use the ⚙ Settings button to toggle PNG → WebP and TIFF → JPG conversions.
+5. Use the ⚙ Settings button to toggle PNG → WebP, JPG → WebP and TIFF → JPG conversions.
 
 ## Configuration options
 

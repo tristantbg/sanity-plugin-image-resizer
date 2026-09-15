@@ -56,6 +56,8 @@ export default {
   'settings.title': 'Conversion Settings',
   /** PNG → WebP toggle label */
   'settings.png-to-webp': 'Convert PNG → WebP',
+  /** JPG → WebP toggle label */
+  'settings.jpg-to-webp': 'Convert JPG → WebP',
   /** TIFF → JPG toggle label */
   'settings.tiff-to-jpg': 'Convert TIFF → JPG (instead of WebP)',
   /** Hint below toggles */
@@ -84,6 +86,8 @@ export default {
   'violation.tiff-to-jpg': 'TIFF → JPG',
   /** Violation badge: PNG → WebP */
   'violation.png-to-webp': 'PNG → WebP',
+  /** Violation badge: JPG → WebP */
+  'violation.jpg-to-webp': 'JPG → WebP',
   /** Violation badge: exceeds max width ({{maxWidth}} = pixel limit) */
   'violation.width': '> {{maxWidth}}px',
   /** Violation badge: exceeds max size ({{maxSize}} = MB limit) */
@@ -91,8 +95,7 @@ export default {
   /** Asset size summary ({{size}} MB — {{width}}px wide) */
   'asset.summary': '{{size}} MB — {{width}}px wide',
   /** Asset done summary ({{oldSize}} MB → {{newSize}} MB — {{width}}px wide) */
-  'asset.summary-done':
-    '{{oldSize}} MB → {{newSize}} MB{{reduction}} — {{width}}px wide',
+  'asset.summary-done': '{{oldSize}} MB → {{newSize}} MB{{reduction}} — {{width}}px wide',
   /** Reduction percentage shown after size (e.g. " (−32%)") */
   'asset.reduction': ' (−{{percent}}%)',
   /** Width reduction badge ({{oldWidth}}px → {{newWidth}}px) */

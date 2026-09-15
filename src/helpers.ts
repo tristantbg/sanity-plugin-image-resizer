@@ -1,4 +1,4 @@
-import { type CustomValidator, type SanityClient } from 'sanity'
+import {type CustomValidator, type SanityClient} from 'sanity'
 
 // ─── types ──────────────────────────────────────────────────────────────────
 
@@ -19,12 +19,15 @@ export type ProcessStatus = 'idle' | 'processing' | 'done' | 'error'
 export interface ConversionSettings {
   /** Convert PNG images to WebP */
   pngToWebp: boolean
+  /** Convert JPG images to WebP */
+  jpgToWebp: boolean
   /** Convert TIFF images to JPG (instead of WebP) */
   tiffToJpg: boolean
 }
 
 export const DEFAULT_SETTINGS: ConversionSettings = {
   pngToWebp: false,
+  jpgToWebp: false,
   tiffToJpg: false,
 }
 
@@ -61,7 +64,7 @@ export let IMAGE_MAX_SIZE = DEFAULTS.imageMaxSize
 export let IMAGE_MAX_WIDTH = DEFAULTS.imageMaxWidth
 
 export function applyConfig(options?: ImageResizerOptions) {
-  const resolved = { ...DEFAULTS, ...options }
+  const resolved = {...DEFAULTS, ...options}
   IMAGE_ACCEPT = resolved.imageAccept
   IMAGE_MAX_SIZE = resolved.imageMaxSize
   IMAGE_MAX_WIDTH = resolved.imageMaxWidth
@@ -101,17 +104,19 @@ export const CONCURRENCY = 3
 export function buildScanFilter(settings: ConversionSettings): string {
   const clauses = [`mimeType == "image/tiff"`, `size > ${IMAGE_MAX_SIZE}`]
   if (settings.pngToWebp) clauses.push(`mimeType == "image/png"`)
+  if (settings.jpgToWebp) clauses.push(`mimeType == "image/jpeg"`)
   return clauses.join(' || ')
 }
 
 /** Checks which resize constraints the asset violates. */
 export function getViolations(
   asset: Pick<ImageAsset, 'mimeType' | 'size' | 'width'>,
-  settings: ConversionSettings
+  settings: ConversionSettings,
 ): Violation[] {
   const v: Violation[] = []
   if (asset.mimeType === 'image/tiff') v.push('format')
   if (settings.pngToWebp && asset.mimeType === 'image/png') v.push('format')
+  if (settings.jpgToWebp && asset.mimeType === 'image/jpeg') v.push('format')
   if (asset.size > IMAGE_MAX_SIZE) v.push('size')
   // A width above the cap is only worth acting on when the asset is already
   // being re-encoded for another reason (format or filesize). A wide-but-light
@@ -127,12 +132,10 @@ export function getViolations(
  * Determines the Sanity Image API `fm` parameter for the output,
  * taking user conversion settings into account.
  */
-export function outputFormat(
-  inputMimeType: string,
-  settings: ConversionSettings
-): string {
+export function outputFormat(inputMimeType: string, settings: ConversionSettings): string {
   if (inputMimeType === 'image/tiff') return settings.tiffToJpg ? 'jpg' : 'webp'
   if (inputMimeType === 'image/png' && settings.pngToWebp) return 'webp'
+  if (inputMimeType === 'image/jpeg' && settings.jpgToWebp) return 'webp'
   // Fall back to WebP (not PNG) for unknown/lossless inputs so the output is
   // never *larger* than the source — a PNG fallback would balloon AVIF/HEIC.
   return MIME_FORMAT_MAP[inputMimeType] ?? 'webp'
@@ -147,16 +150,13 @@ export async function processImage(
   url: string,
   inputMimeType: string,
   currentWidth: number,
-  settings: ConversionSettings
-): Promise<{ blob: Blob; outFormat: string }> {
+  settings: ConversionSettings,
+): Promise<{blob: Blob; outFormat: string}> {
   const outFormat = outputFormat(inputMimeType, settings)
 
   const transformUrl = new URL(url)
   transformUrl.searchParams.set('fm', outFormat)
-  transformUrl.searchParams.set(
-    'w',
-    String(Math.min(currentWidth, IMAGE_MAX_WIDTH))
-  )
+  transformUrl.searchParams.set('w', String(Math.min(currentWidth, IMAGE_MAX_WIDTH)))
 
   const maxSizeMB = IMAGE_MAX_SIZE / 1024 / 1024
 
@@ -164,15 +164,19 @@ export async function processImage(
   // quality level would just re-download identical bytes. Fetch once instead.
   const qualitySteps = outFormat === 'png' ? [undefined] : QUALITY_STEPS
 
+  // Quality steps are tried one at a time on purpose: each download is
+  // large and the first one that fits the budget wins.
   for (const q of qualitySteps) {
     if (q !== undefined) transformUrl.searchParams.set('q', String(q))
 
+    // oxlint-disable-next-line no-await-in-loop -- sequential by design
     const res = await fetch(transformUrl.toString())
     if (!res.ok) throw new Error(`Fetch failed (HTTP ${res.status})`)
 
+    // oxlint-disable-next-line no-await-in-loop -- sequential by design
     const blob = await res.blob()
     if (blob.size <= IMAGE_MAX_SIZE) {
-      return { blob, outFormat }
+      return {blob, outFormat}
     }
   }
 
@@ -186,6 +190,10 @@ interface RefPatchValue {
   _type: 'reference'
   _ref: string
   [key: string]: unknown
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
 /**
@@ -203,10 +211,10 @@ export function buildReplacementPatch(
   obj: unknown,
   oldId: string,
   newId: string,
-  path = ''
+  path = '',
 ): Record<string, RefPatchValue> {
   const result: Record<string, RefPatchValue> = {}
-  if (!obj || typeof obj !== 'object') return result
+  if (!isRecord(obj)) return result
 
   if (Array.isArray(obj)) {
     obj.forEach((item, i) => {
@@ -215,28 +223,25 @@ export function buildReplacementPatch(
           ? `_key=="${item._key}"`
           : String(i)
       const childPath = path ? `${path}[${key}]` : `[${key}]`
-      Object.assign(
-        result,
-        buildReplacementPatch(item, oldId, newId, childPath)
-      )
+      Object.assign(result, buildReplacementPatch(item, oldId, newId, childPath))
     })
     return result
   }
 
-  const record = obj as Record<string, unknown>
+  const record = obj
 
   // Image/file field: { asset: { _ref } } — replace just the asset ref,
   // keeping any hotspot/crop/alt siblings on the parent object intact.
-  const assetRef = record.asset as Record<string, unknown> | undefined
+  const assetRef = isRecord(record.asset) ? record.asset : undefined
   if (assetRef && assetRef._ref === oldId) {
     const assetPath = path ? `${path}.asset` : 'asset'
-    result[assetPath] = { ...assetRef, _type: 'reference', _ref: newId }
+    result[assetPath] = {...assetRef, _type: 'reference', _ref: newId}
   }
 
   // Bare reference object — replace the whole node (a reference has no nested
   // document references to recurse into).
   if (record._type === 'reference' && record._ref === oldId) {
-    result[path || '_ref'] = { ...record, _type: 'reference', _ref: newId }
+    result[path || '_ref'] = {...record, _type: 'reference', _ref: newId}
     return result
   }
 
@@ -245,10 +250,7 @@ export function buildReplacementPatch(
     if (key.startsWith('_')) continue
     if (key === 'asset' && assetRef?._ref === oldId) continue
     const childPath = path ? `${path}.${key}` : key
-    Object.assign(
-      result,
-      buildReplacementPatch(record[key], oldId, newId, childPath)
-    )
+    Object.assign(result, buildReplacementPatch(record[key], oldId, newId, childPath))
   }
 
   return result
@@ -276,7 +278,7 @@ const ASSET_METADATA_FIELDS = [
 export async function copyAssetMetadata(
   client: SanityClient,
   oldAssetId: string,
-  newAssetId: string
+  newAssetId: string,
 ): Promise<void> {
   const projection = ASSET_METADATA_FIELDS.join(', ')
   const oldMeta = await client.fetch(`*[_id == $id][0]{ ${projection} }`, {
@@ -300,16 +302,13 @@ export async function copyAssetMetadata(
 // ─── validation ─────────────────────────────────────────────────────────────
 
 /** @public */
-export const validateImageSize: CustomValidator = async (
-  value: any,
-  context
-) => {
+export const validateImageSize: CustomValidator = async (value: any, context) => {
   if (!value?.asset?._ref) return true
 
-  const client = context.getClient({ apiVersion: API_VERSION })
+  const client = context.getClient({apiVersion: API_VERSION})
   const asset = await client.fetch(
     `*[_id == $id][0]{ size, "width": metadata.dimensions.width, mimeType }`,
-    { id: value.asset._ref }
+    {id: value.asset._ref},
   )
 
   if (!asset) return true
