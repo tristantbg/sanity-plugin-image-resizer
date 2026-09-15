@@ -1,6 +1,6 @@
 # sanity-plugin-image-resizer
 
-> This is a **Sanity Studio v3** plugin.
+> This is a **Sanity Studio v3, v5 and v6** plugin.
 
 Batch-resize image assets in your Sanity dataset. Scans all `sanity.imageAsset` documents for assets worth optimising (TIFF format, or files over the size budget) and lets editors resize, compress and convert them in-place — re-encoding via the Sanity Image API, uploading the resized version, re-linking all references atomically and cleaning up the old asset.
 
