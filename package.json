@@ -45,20 +45,20 @@
         "watch": "pkg-utils watch --strict"
     },
     "dependencies": {
-        "@sanity/icons": "^5.2.2",
-        "@sanity/ui": "^4.2.1"
+        "@sanity/icons": "^5.4.0",
+        "@sanity/ui": "^4.4.13"
     },
     "devDependencies": {
-        "@sanity/pkg-utils": "^13.0.0",
-        "@sanity/plugin-kit": "^10.0.9",
-        "@types/react": "^19.3.0",
-        "oxfmt": "^0.63.0",
-        "oxlint": "^1.83.0",
-        "oxlint-tsgolint": "^7.0.2001",
-        "react": "^19.3.0",
-        "react-dom": "^19.3.0",
-        "sanity": "^6.13.2",
-        "styled-components": "6.5.3",
+        "@sanity/pkg-utils": "^14.1.0",
+        "@sanity/plugin-kit": "^10.1.1",
+        "@types/react": "^19.3.3",
+        "oxfmt": "^0.80.0",
+        "oxlint": "^1.95.0",
+        "oxlint-tsgolint": "^7.0.2009",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "sanity": "^6.25.0",
+        "styled-components": "6.7.0",
         "typescript": "^7.0.2"
     },
     "peerDependencies": {
@@ -69,7 +69,7 @@
     "engines": {
         "node": ">=20.19 <22 || >=22.12"
     },
-    "packageManager": "pnpm@10.32.1+sha512.a706938f0e89ac1456b6563eab4edf1d1faf3368d1191fc5c59790e96dc918e4456ab2e67d613de1043d2e8c81f87303e6b40d4ffeca9df15ef1ad567348f2be",
+    "packageManager": "pnpm@12.24.0+sha512.5f90f50a48aa40f01dc43bd3acb528922fd899d3b909015fdb23af73bb31c578f29ceb29be9a4d6f0146adb34206aac332796043cc5024b815ef76288cbac767",
     "sanityPlugin": {
         "verifyPackage": {
             "eslintImports": false,
