@@ -49,7 +49,7 @@ function ViolationBadge({
   } else if (type === 'width') {
     label = t('violation.width', {maxWidth: IMAGE_MAX_WIDTH})
   } else {
-    label = t('violation.size', {maxSize: IMAGE_MAX_SIZE / 1024 / 1024})
+    label = t('violation.size', {maxSize: IMAGE_MAX_SIZE / 1e6})
   }
   return (
     <Badge tone="caution" fontSize={1}>
@@ -122,8 +122,8 @@ function AssetCardComponent({
             <>
               <Text size={1} muted style={{wordBreak: 'break-word'}}>
                 {t('asset.summary-done', {
-                  oldSize: (asset.size / 1024 / 1024).toFixed(1),
-                  newSize: (asset.newSize! / 1024 / 1024).toFixed(1),
+                  oldSize: (asset.size / 1e6).toFixed(1),
+                  newSize: (asset.newSize! / 1e6).toFixed(1),
                   reduction:
                     sizeReduction !== null && sizeReduction > 0
                       ? t('asset.reduction', {percent: sizeReduction})
@@ -151,7 +151,7 @@ function AssetCardComponent({
               </Flex>
               <Text size={1} muted style={{wordBreak: 'break-word'}}>
                 {t('asset.summary', {
-                  size: (asset.size / 1024 / 1024).toFixed(1),
+                  size: (asset.size / 1e6).toFixed(1),
                   width: asset.width,
                 })}
               </Text>

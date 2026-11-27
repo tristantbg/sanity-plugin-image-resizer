@@ -6,7 +6,7 @@ import {type CustomValidator, type SanityClient} from 'sanity'
 export interface ImageResizerOptions {
   /** Accepted image MIME types (comma-separated). Default: 'image/jpeg, image/png, image/gif, image/webp' */
   imageAccept?: string
-  /** Max file size in bytes. Default: 20 * 1024 * 1024 (20 MB) */
+  /** Max file size in bytes. Default: 20 * 1000 * 1000 (20 MB) */
   imageMaxSize?: number
   /** Max image width in pixels. Default: 6000 */
   imageMaxWidth?: number
@@ -52,7 +52,7 @@ export interface ImageAsset {
 
 const DEFAULTS: Required<ImageResizerOptions> = {
   imageAccept: 'image/jpeg, image/png, image/gif, image/webp',
-  imageMaxSize: 20 * 1024 * 1024,
+  imageMaxSize: 20 * 1000 * 1000,
   imageMaxWidth: 6000,
 }
 
@@ -158,7 +158,7 @@ export async function processImage(
   transformUrl.searchParams.set('fm', outFormat)
   transformUrl.searchParams.set('w', String(Math.min(currentWidth, IMAGE_MAX_WIDTH)))
 
-  const maxSizeMB = IMAGE_MAX_SIZE / 1024 / 1024
+  const maxSizeMB = IMAGE_MAX_SIZE / 1e6
 
   // PNG is lossless: the `q` parameter has no effect, so stepping through every
   // quality level would just re-download identical bytes. Fetch once instead.
@@ -319,8 +319,8 @@ export const validateImageSize: CustomValidator = async (value: any, context) =>
   }
 
   if (asset.size && asset.size > IMAGE_MAX_SIZE) {
-    const sizeMB = (asset.size / (1024 * 1024)).toFixed(1)
-    const maxMB = (IMAGE_MAX_SIZE / (1024 * 1024)).toFixed(0)
+    const sizeMB = (asset.size / 1e6).toFixed(1)
+    const maxMB = (IMAGE_MAX_SIZE / 1e6).toFixed(0)
     return `Image size (${sizeMB}MB) exceeds the maximum of ${maxMB}MB`
   }
 

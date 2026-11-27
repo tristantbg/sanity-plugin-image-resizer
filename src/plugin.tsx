@@ -16,7 +16,7 @@ import {ImageResizerView} from './tool/ImageResizer'
  *   plugins: [
  *     imageResizerPlugin({
  *       imageAccept: 'image/jpeg, image/png, image/gif, image/webp',
- *       imageMaxSize: 20 * 1024 * 1024,
+ *       imageMaxSize: 20 * 1000 * 1000,
  *       imageMaxWidth: 6000,
  *     }),
  *   ],

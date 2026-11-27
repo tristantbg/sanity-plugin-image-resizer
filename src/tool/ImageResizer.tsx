@@ -41,7 +41,7 @@ const SCAN_LIMIT = 500
 
 const KV_SETTINGS_KEY = 'image-resizer-settings'
 
-const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1)
+const mb = (bytes: number) => (bytes / 1e6).toFixed(1)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -92,7 +92,7 @@ export function ImageResizerView() {
   const [showConfirm, setShowConfirm] = useState(false)
 
   /** Human-readable size limit, recomputed at render so config changes apply. */
-  const maxSizeMb = IMAGE_MAX_SIZE / 1024 / 1024
+  const maxSizeMb = IMAGE_MAX_SIZE / 1e6
 
   /** Wraps setSettings to also persist to localStorage. */
   const updateSettings = useCallback(

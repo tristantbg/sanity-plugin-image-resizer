@@ -34,7 +34,7 @@ export default defineConfig({
     imageResizerPlugin({
       // All options are optional — these are the defaults:
       imageAccept: 'image/jpeg, image/png, image/gif, image/webp',
-      imageMaxSize: 20 * 1024 * 1024, // 20 MB
+      imageMaxSize: 20 * 1000 * 1000, // 20 MB
       imageMaxWidth: 6000,
     }),
   ],
@@ -75,7 +75,7 @@ export default defineType({
 | Option          | Type     | Default                                          | Description                           |
 | --------------- | -------- | ------------------------------------------------ | ------------------------------------- |
 | `imageAccept`   | `string` | `'image/jpeg, image/png, image/gif, image/webp'` | Accepted MIME types (comma-separated) |
-| `imageMaxSize`  | `number` | `20971520` (20 MB)                               | Max file size in bytes                |
+| `imageMaxSize`  | `number` | `20000000` (20 MB)                               | Max file size in bytes                |
 | `imageMaxWidth` | `number` | `6000`                                           | Max image width in pixels             |
 
 ## License
