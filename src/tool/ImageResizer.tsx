@@ -17,7 +17,8 @@ import {
   Text,
 } from '@sanity/ui'
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {useClient, useTranslation} from 'sanity'
+import {useClient} from 'sanity'
+import {useTranslation} from 'sanity/i18n'
 
 import {
   type ConversionSettings,
