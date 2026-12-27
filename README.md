@@ -120,7 +120,7 @@ npm version patch # or minor, major
 git push --follow-tags
 ```
 
-Pushing a `v*` tag runs [publish.yml](.github/workflows/publish.yml), which tests, builds and publishes the package to npm.
+Pushing a `v*` tag runs [publish.yml](.github/workflows/publish.yml), which tests, builds and publishes the package to npm, then creates the GitHub release. Its notes list the commits since the previous version, and you can edit them on GitHub.
 
 ## License
 
