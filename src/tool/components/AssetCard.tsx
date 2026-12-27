@@ -3,19 +3,18 @@ import {memo} from 'react'
 import {useTranslation} from 'sanity/i18n'
 
 import {
-  type ConversionSettings,
   type ImageAsset,
   type ProcessStatus,
+  type ToolSettings,
   type Violation,
-  IMAGE_MAX_WIDTH,
-  IMAGE_MAX_SIZE,
+  isUnprocessable,
 } from '../../helpers'
 import {imageResizerLocaleNamespace} from '../../i18n'
 
 /** Builds a human-readable label for the format violation badge. */
 function formatViolationLabel(
   asset: ImageAsset,
-  settings: ConversionSettings,
+  settings: ToolSettings,
   t: (key: string) => string,
 ): string {
   const parts: string[] = []
@@ -39,16 +38,16 @@ function ViolationBadge({
 }: {
   asset: ImageAsset
   type: Violation
-  settings: ConversionSettings
+  settings: ToolSettings
 }) {
   const {t} = useTranslation(imageResizerLocaleNamespace)
   let label: string
   if (type === 'format') {
     label = formatViolationLabel(asset, settings, t)
   } else if (type === 'width') {
-    label = t('violation.width', {maxWidth: IMAGE_MAX_WIDTH})
+    label = t('violation.width', {maxWidth: settings.imageMaxWidth})
   } else {
-    label = t('violation.size', {maxSize: IMAGE_MAX_SIZE / 1e6})
+    label = t('violation.size', {maxSize: settings.imageMaxSize / 1e6})
   }
   return (
     <Badge tone="caution" fontSize={1}>
@@ -79,13 +78,13 @@ function AssetCardComponent({
 }: {
   asset: ImageAsset
   onProcess: (asset: ImageAsset) => void
-  settings: ConversionSettings
+  settings: ToolSettings
   /** Set during a batch run, whose queue already includes this asset */
   disabled: boolean
 }) {
   const {t} = useTranslation(imageResizerLocaleNamespace)
   const name = asset.originalFilename || asset._id
-  const note = asset.status === 'hidden' ? t('asset.skipped-earlier') : asset.error
+  const note = asset.error || (asset.status === 'hidden' ? t('asset.skipped-earlier') : undefined)
   const isDone = asset.status === 'done' && Boolean(asset.newUrl)
   const thumbUrl = isDone ? asset.newUrl! : asset.url
   const sizeReduction =
@@ -188,7 +187,18 @@ function AssetCardComponent({
             </Badge>
           )}
           {(asset.status === 'skipped' || asset.status === 'hidden') && (
-            <Badge fontSize={1}>{t('asset.skipped')}</Badge>
+            <Flex gap={2} align="center">
+              <Badge fontSize={1}>{t('asset.skipped')}</Badge>
+              {!isUnprocessable(asset.mimeType) && (
+                <Button
+                  text={t('asset.retry')}
+                  aria-label={t('asset.retry-label', {name})}
+                  disabled={disabled}
+                  mode="ghost"
+                  onClick={() => onProcess(asset)}
+                />
+              )}
+            </Flex>
           )}
           {asset.status === 'error' && (
             <Button

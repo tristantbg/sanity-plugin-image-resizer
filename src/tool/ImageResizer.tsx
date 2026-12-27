@@ -15,47 +15,47 @@ import {
   Stack,
   Switch,
   Text,
+  TextInput,
 } from '@sanity/ui'
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {useClient} from 'sanity'
 import {useTranslation} from 'sanity/i18n'
 
 import {
-  type ConversionSettings,
+  type EditorSetting,
   type ImageAsset,
   type ProcessStatus,
+  type ToolSettings,
   API_VERSION,
   CONCURRENCY_OPTIONS,
-  DEFAULT_CONCURRENCY,
-  DEFAULT_SETTINGS,
-  IMAGE_MAX_SIZE,
-  IMAGE_MAX_WIDTH,
+  CONFIG,
+  PermanentError,
   buildReplacementPatch,
   buildScanFilter,
   copyAssetMetadata,
   isLargerThanOriginal,
+  loadSettings,
   loadSkipped,
   processImage,
   rememberSkipped,
+  saveSetting,
   toImageAssets,
 } from '../helpers'
 import {imageResizerLocaleNamespace} from '../i18n'
 import {AssetCard} from './components/AssetCard'
 
-/** Max number of assets fetched per scan (largest first). */
-const SCAN_LIMIT = 500
+/** Conversion switches of the Settings dialog, in display order. */
+const TOGGLES = [
+  {key: 'pngToWebp', label: 'settings.png-to-webp'},
+  {key: 'jpgToWebp', label: 'settings.jpg-to-webp'},
+  {key: 'tiffToJpg', label: 'settings.tiff-to-jpg'},
+] as const
 
-const KV_SETTINGS_KEY = 'image-resizer-settings'
-
-interface ToolSettings extends ConversionSettings {
-  /** How many images a batch run processes at the same time */
-  concurrency: number
-}
-
-const DEFAULT_TOOL_SETTINGS: ToolSettings = {
-  ...DEFAULT_SETTINGS,
-  concurrency: DEFAULT_CONCURRENCY,
-}
+/** Limit fields of the Settings dialog. `unit` converts the typed number to the stored one. */
+const LIMITS = [
+  {key: 'imageMaxSize', label: 'settings.max-size', unit: 1e6},
+  {key: 'imageMaxWidth', label: 'settings.max-width', unit: 1},
+] as const
 
 type StatusFilter = 'all' | ProcessStatus
 
@@ -71,41 +71,6 @@ const STATUS_FILTERS = [
 ] as const
 
 const mb = (bytes: number) => (bytes / 1e6).toFixed(1)
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-/** Reads a boolean setting from persisted data, falling back to the default. */
-function readBool(source: Record<string, unknown>, key: keyof ConversionSettings): boolean {
-  const value = source[key]
-  return typeof value === 'boolean' ? value : DEFAULT_SETTINGS[key]
-}
-
-/** Reads the persisted concurrency, falling back when it is not an offered choice. */
-function readConcurrency(value: unknown): number {
-  return CONCURRENCY_OPTIONS.find((option) => option === value) ?? DEFAULT_CONCURRENCY
-}
-
-function loadSettings(): ToolSettings {
-  try {
-    const raw = localStorage.getItem(KV_SETTINGS_KEY)
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw)
-      if (isRecord(parsed)) {
-        return {
-          pngToWebp: readBool(parsed, 'pngToWebp'),
-          jpgToWebp: readBool(parsed, 'jpgToWebp'),
-          tiffToJpg: readBool(parsed, 'tiffToJpg'),
-          concurrency: readConcurrency(parsed.concurrency),
-        }
-      }
-    }
-  } catch {
-    // ignore corrupt data
-  }
-  return DEFAULT_TOOL_SETTINGS
-}
 
 /**
  * Studio tool that scans all image assets for constraint violations
@@ -125,21 +90,17 @@ export function ImageResizerView() {
   const [stopping, setStopping] = useState(false)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [settings, setSettings] = useState<ToolSettings>(loadSettings)
-  const {pngToWebp, jpgToWebp, concurrency} = settings
+  const {pngToWebp, jpgToWebp, tiffToJpg, concurrency, imageMaxSize, imageMaxWidth} = settings
+  /** Settings the plugin options let editors change */
+  const editable = CONFIG.editorSettings
   const [showSettings, setShowSettings] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
 
-  /** Human-readable size limit, recomputed at render so config changes apply. */
-  const maxSizeMb = IMAGE_MAX_SIZE / 1e6
-
-  /** Wraps setSettings to also persist to localStorage. */
-  const updateSettings = useCallback((updater: (prev: ToolSettings) => ToolSettings) => {
-    setSettings((prev) => {
-      const next = updater(prev)
-      localStorage.setItem(KV_SETTINGS_KEY, JSON.stringify(next))
-      return next
-    })
-  }, [])
+  /** Applies one choice of the editor and saves it in their browser. */
+  const setSetting = <K extends EditorSetting>(key: K, value: ToolSettings[K]) => {
+    saveSetting(key, value)
+    setSettings((prev) => ({...prev, [key]: value}))
+  }
 
   // Ref keeps processAll's sequential loop in sync with latest state
   const assetsRef = useRef(assets)
@@ -169,7 +130,8 @@ export function ImageResizerView() {
     setLoading(true)
     setScanError(null)
     try {
-      const filter = buildScanFilter({pngToWebp, jpgToWebp})
+      const scanSettings = {pngToWebp, jpgToWebp, tiffToJpg, imageMaxSize, imageMaxWidth}
+      const filter = buildScanFilter(scanSettings)
       // Fetch as many extra as were skipped, so those never use up the scan
       // limit and push out the images behind them.
       const skipped = loadSkipped()
@@ -177,7 +139,7 @@ export function ImageResizerView() {
       // failing count must never blank an otherwise-successful scan.
       const [listRes, countRes] = await Promise.allSettled([
         client.fetch<Omit<ImageAsset, 'violations' | 'status'>[]>(
-          `*[_type == "sanity.imageAsset" && (${filter})] | order(size desc) [0...${SCAN_LIMIT + skipped.size}] {
+          `*[_type == "sanity.imageAsset" && (${filter})] | order(size desc) [0...${CONFIG.scanLimit + skipped.size}] {
             _id, url, originalFilename, mimeType, size,
             "width": metadata.dimensions.width
           }`,
@@ -188,7 +150,7 @@ export function ImageResizerView() {
       if (listRes.status === 'rejected') throw listRes.reason
       const raw = listRes.value
       setTotalMatches(countRes.status === 'fulfilled' ? (countRes.value ?? raw.length) : raw.length)
-      setAssets(toImageAssets(raw, skipped, {pngToWebp, jpgToWebp}, SCAN_LIMIT))
+      setAssets(toImageAssets(raw, skipped, scanSettings, CONFIG.scanLimit))
     } catch (err: unknown) {
       setScanError(err instanceof Error ? err.message : String(err))
       setAssets([])
@@ -196,7 +158,7 @@ export function ImageResizerView() {
     } finally {
       if (scan === scanRef.current) setLoading(false)
     }
-  }, [client, pngToWebp, jpgToWebp])
+  }, [client, pngToWebp, jpgToWebp, tiffToJpg, imageMaxSize, imageMaxWidth])
 
   useEffect(() => {
     // Initial scan on mount (and re-scan when a setting changes what is flagged).
@@ -235,15 +197,13 @@ export function ImageResizerView() {
 
         // Stop before anything is uploaded or deleted
         if (isLargerThanOriginal(asset, blob.size)) {
-          rememberSkipped(asset._id)
-          updateAsset(asset._id, {
-            status: 'skipped',
-            error: t('asset.skip-not-smaller', {
-              // Two decimals: small files would often round to the same 0.1 MB
-              newSize: (blob.size / 1e6).toFixed(2),
-              oldSize: (asset.size / 1e6).toFixed(2),
-            }),
+          const reason = t('asset.skip-not-smaller', {
+            // Two decimals: small files would often round to the same 0.1 MB
+            newSize: (blob.size / 1e6).toFixed(2),
+            oldSize: (asset.size / 1e6).toFixed(2),
           })
+          rememberSkipped(asset, settings, reason)
+          updateAsset(asset._id, {status: 'skipped', error: reason})
           return
         }
 
@@ -284,7 +244,7 @@ export function ImageResizerView() {
           status: 'done',
           newUrl: newAsset.url,
           newSize: blob.size,
-          newWidth: Math.min(asset.width, IMAGE_MAX_WIDTH),
+          newWidth: Math.min(asset.width, settings.imageMaxWidth),
           newFilename: `${baseName}.${outFormat}`,
         }
 
@@ -302,7 +262,10 @@ export function ImageResizerView() {
         }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err)
-        updateAsset(asset._id, {status: 'error', error: message})
+        // Trying again cannot fix it: no Retry, and left out of later scans
+        const permanent = err instanceof PermanentError
+        if (permanent) rememberSkipped(asset, settings, message)
+        updateAsset(asset._id, {status: permanent ? 'skipped' : 'error', error: message})
       }
     },
     [client, updateAsset, settings, t],
@@ -450,20 +413,22 @@ export function ImageResizerView() {
             </Heading>
             <Text size={1} muted style={{maxWidth: '60ch'}}>
               {t('header.description', {
-                maxWidth: IMAGE_MAX_WIDTH,
-                maxSize: maxSizeMb,
+                maxWidth: imageMaxWidth,
+                maxSize: imageMaxSize / 1e6,
               })}
             </Text>
           </Stack>
           <Flex gap={2} align="center" wrap="wrap" style={{flexShrink: 0}}>
-            <Button
-              icon={CogIcon}
-              mode="bleed"
-              aria-label={t('action.settings')}
-              title={t('action.settings')}
-              onClick={() => setShowSettings(true)}
-              disabled={busy}
-            />
+            {editable.length > 0 && (
+              <Button
+                icon={CogIcon}
+                mode="bleed"
+                aria-label={t('action.settings')}
+                title={t('action.settings')}
+                onClick={() => setShowSettings(true)}
+                disabled={busy}
+              />
+            )}
             <Button
               icon={RefreshIcon}
               text={t('action.refresh')}
@@ -650,71 +615,68 @@ export function ImageResizerView() {
         >
           <Box padding={4}>
             <Stack gap={4}>
-              <Flex as="label" align="center" gap={3} style={{cursor: 'pointer'}}>
-                <Switch
-                  checked={settings.pngToWebp}
-                  onChange={(e) => {
-                    const checked = e.currentTarget.checked
-                    updateSettings((s) => ({...s, pngToWebp: checked}))
-                  }}
-                />
-                <Text size={1} weight="medium">
-                  {t('settings.png-to-webp')}
-                </Text>
-              </Flex>
-              <Flex as="label" align="center" gap={3} style={{cursor: 'pointer'}}>
-                <Switch
-                  checked={settings.jpgToWebp}
-                  onChange={(e) => {
-                    const checked = e.currentTarget.checked
-                    updateSettings((s) => ({...s, jpgToWebp: checked}))
-                  }}
-                />
-                <Text size={1} weight="medium">
-                  {t('settings.jpg-to-webp')}
-                </Text>
-              </Flex>
-              <Flex as="label" align="center" gap={3} style={{cursor: 'pointer'}}>
-                <Switch
-                  checked={settings.tiffToJpg}
-                  onChange={(e) => {
-                    const checked = e.currentTarget.checked
-                    updateSettings((s) => ({...s, tiffToJpg: checked}))
-                  }}
-                />
-                <Text size={1} weight="medium">
-                  {t('settings.tiff-to-jpg')}
-                </Text>
-              </Flex>
-              <Text size={1} muted>
-                {t('settings.apply-hint')}
-              </Text>
-              <Flex as="label" align="center" justify="space-between" gap={3}>
-                <Stack gap={2} flex={1}>
+              {TOGGLES.filter(({key}) => editable.includes(key)).map(({key, label}) => (
+                <Flex as="label" key={key} align="center" gap={3} style={{cursor: 'pointer'}}>
+                  <Switch
+                    checked={settings[key]}
+                    onChange={(e) => setSetting(key, e.currentTarget.checked)}
+                  />
                   <Text size={1} weight="medium">
-                    {t('settings.concurrency')}
+                    {t(label)}
                   </Text>
-                  <Text size={1} muted>
-                    {t('settings.concurrency-hint')}
+                </Flex>
+              ))}
+              {LIMITS.filter(({key}) => editable.includes(key)).map(({key, label, unit}) => (
+                <Flex as="label" key={key} align="center" justify="space-between" gap={3}>
+                  <Text size={1} weight="medium">
+                    {t(label)}
                   </Text>
-                </Stack>
-                <Box style={{width: 72, flexShrink: 0}}>
-                  <Select
-                    fontSize={1}
-                    value={settings.concurrency}
-                    onChange={(e) => {
-                      const next = Number(e.currentTarget.value)
-                      updateSettings((s) => ({...s, concurrency: next}))
-                    }}
-                  >
-                    {CONCURRENCY_OPTIONS.map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </Select>
-                </Box>
-              </Flex>
+                  <Box style={{width: 96, flexShrink: 0}}>
+                    {/* Uncontrolled, so a half-typed or emptied field keeps the last valid limit */}
+                    <TextInput
+                      type="number"
+                      min={0}
+                      step="any"
+                      fontSize={1}
+                      defaultValue={settings[key] / unit}
+                      onChange={(e) => {
+                        const next = Math.round(Number(e.currentTarget.value) * unit)
+                        if (Number.isFinite(next) && next > 0) setSetting(key, next)
+                      }}
+                    />
+                  </Box>
+                </Flex>
+              ))}
+              {editable.some((key) => key !== 'concurrency') && (
+                <Text size={1} muted>
+                  {t('settings.apply-hint')}
+                </Text>
+              )}
+              {editable.includes('concurrency') && (
+                <Flex as="label" align="center" justify="space-between" gap={3}>
+                  <Stack gap={2} flex={1}>
+                    <Text size={1} weight="medium">
+                      {t('settings.concurrency')}
+                    </Text>
+                    <Text size={1} muted>
+                      {t('settings.concurrency-hint')}
+                    </Text>
+                  </Stack>
+                  <Box style={{width: 72, flexShrink: 0}}>
+                    <Select
+                      fontSize={1}
+                      value={concurrency}
+                      onChange={(e) => setSetting('concurrency', Number(e.currentTarget.value))}
+                    >
+                      {CONCURRENCY_OPTIONS.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </Select>
+                  </Box>
+                </Flex>
+              )}
             </Stack>
           </Box>
         </Dialog>

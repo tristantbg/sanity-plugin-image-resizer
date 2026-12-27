@@ -31,9 +31,9 @@ export default {
   'status.processing': '{{count}} processing',
   /** Shows processed assets only */
   'status.done': '{{count}} done',
-  /** Shows assets kept as they are because re-encoding made them larger */
+  /** Shows assets kept as they are: re-encoding made them larger, or cannot work */
   'status.skipped': '{{count}} skipped',
-  /** Shows assets skipped in an earlier scan, which are left out of the list */
+  /** Shows assets skipped in an earlier scan (larger once re-encoded, or impossible to re-encode), which are left out of the list */
   'status.hidden': '{{count}} skipped earlier',
   /** Shows failed assets only */
   'status.failed': '{{count}} failed',
@@ -68,8 +68,12 @@ export default {
   'settings.jpg-to-webp': 'Convert JPG → WebP',
   /** TIFF → JPG toggle label */
   'settings.tiff-to-jpg': 'Convert TIFF → JPG (instead of WebP)',
-  /** Hint below toggles */
-  'settings.apply-hint': 'The list updates as soon as you change a conversion.',
+  /** Label of the field that sets the max file size, in MB */
+  'settings.max-size': 'Max file size (MB)',
+  /** Label of the field that sets the max width, in pixels */
+  'settings.max-width': 'Max width (px)',
+  /** Hint below the toggles and the limit fields */
+  'settings.apply-hint': 'The list updates as soon as you change a conversion or a limit.',
   /** Label of the select that sets how many images a batch processes in parallel */
   'settings.concurrency': 'Images processed at the same time',
   /** Hint below the concurrency label */
@@ -115,7 +119,7 @@ export default {
   /** Skip message when the re-encoded file is larger ({{newSize}}, {{oldSize}} MB) */
   'asset.skip-not-smaller':
     'Skipped: re-encoded file ({{newSize}} MB) is larger than the original ({{oldSize}} MB).',
-  /** Shown on an asset skipped in an earlier scan */
+  /** Shown on an asset skipped in an earlier scan, when the reason was not saved */
   'asset.skipped-earlier': 'Skipped earlier: the re-encoded file was larger than the original.',
   /** Warning when the old asset is still referenced and could not be deleted */
   'asset.refs-remaining':

@@ -11,11 +11,12 @@ Batch-resize image assets in your Sanity dataset. Scans all `sanity.imageAsset` 
 - **Compress** — progressively lowers quality until the file fits within the size budget
 - **Batch processing** — process all flagged assets in parallel (1 to 10 at the same time), with a confirmation step, live progress bar and reclaimed-space totals
 - **Status filter** — show only the pending, processing, done, skipped or failed assets
-- **Animation-safe** — GIFs over the size budget are listed but never re-encoded, because the Image API can silently reduce a large animation to its first frame
-- **Never larger** — a JPG or PNG whose converted version would be bigger is skipped and the original is kept. Skipped images are left out of later scans until you change `imageMaxSize` or `imageMaxWidth`; the **skipped earlier** filter lists them
+- **Animation-safe** — GIFs over the size budget are never re-encoded, because the Image API can silently reduce a large animation to its first frame
+- **Never larger** — a JPG or PNG whose converted version would be bigger is skipped and the original is kept
+- **No repeated dead ends** — an image that was skipped, or that failed in a way a retry cannot fix (a GIF, an animation that would be lost, a file that cannot fit the size budget), is left out of later scans. This is saved in the browser, so it lasts across sessions. The image is offered again when you change a setting that could change the result (a limit, the conversion that applies to it, or `qualitySteps`), except a GIF, which no setting can make processable. The **skipped earlier** filter lists these images with the reason, and **Retry** processes one again by hand
 - **Media Library aware** — images linked from a Sanity Media Library are left out of the scan, so their link is never broken
 - **Atomic reference patching** — re-links every referencing document in a single transaction and only deletes the original once it is no longer referenced (so links can never be orphaned)
-- **Configurable** — override accepted types, max size and max width from plugin config
+- **Configurable** — set every limit, conversion and batch setting from the plugin config, and choose which of them editors can change in the Studio
 - **Validation helper** — export a `validateImageSize` custom validator for your schemas
 
 ## Before you start
@@ -51,6 +52,13 @@ export default defineConfig({
       imageAccept: 'image/jpeg, image/png, image/gif, image/webp',
       imageMaxSize: 20 * 1000 * 1000, // 20 MB
       imageMaxWidth: 6000,
+      pngToWebp: false,
+      jpgToWebp: false,
+      tiffToJpg: false,
+      concurrency: 3,
+      qualitySteps: [92, 80, 70, 60, 50, 40],
+      scanLimit: 500,
+      editorSettings: ['pngToWebp', 'jpgToWebp', 'tiffToJpg', 'concurrency'],
     }),
   ],
 })
@@ -81,25 +89,45 @@ export default defineType({
 
 1. Open your Sanity Studio.
 2. Navigate to the **Image Resizer** tool in the Studio sidebar.
-3. The tool scans your image assets and lists those worth optimising, largest first, up to 500 at a time. If there are more, process these and click **Refresh**.
+3. The tool scans your image assets and lists those worth optimising, largest first, up to 500 at a time (`scanLimit`). If there are more, process these and click **Refresh**.
 4. Click **Process All** to batch-resize, or process individual assets.
 
-Use the ⚙ Settings button to change these. They are saved in your browser, and so is the list of skipped images:
-
-| Setting                              | Default |
-| ------------------------------------ | ------- |
-| Convert PNG → WebP                   | Off     |
-| Convert JPG → WebP                   | Off     |
-| Convert TIFF → JPG (instead of WebP) | Off     |
-| Images processed at the same time    | 3       |
+The ⚙ Settings button opens the settings that the plugin config lets editors change (see [`editorSettings`](#choosing-what-editors-can-change)). Their choices are saved in their browser, and so is the list of skipped images.
 
 ## Configuration options
 
-| Option          | Type     | Default                                          | Description                                                                                   |
-| --------------- | -------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `imageAccept`   | `string` | `'image/jpeg, image/png, image/gif, image/webp'` | MIME types `validateImageSize` accepts (comma-separated). Does not change what the tool scans |
-| `imageMaxSize`  | `number` | `20000000` (20 MB)                               | Max file size in bytes, for the tool and `validateImageSize`                                  |
-| `imageMaxWidth` | `number` | `6000`                                           | Max width in pixels, applied when the tool re-encodes an image                                |
+| Option           | Type       | Default                                                  | Description                                                                                   |
+| ---------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `imageAccept`    | `string`   | `'image/jpeg, image/png, image/gif, image/webp'`         | MIME types `validateImageSize` accepts (comma-separated). Does not change what the tool scans |
+| `imageMaxSize`   | `number`   | `20000000` (20 MB)                                       | Max file size in bytes, for the tool and `validateImageSize`                                  |
+| `imageMaxWidth`  | `number`   | `6000`                                                   | Max width in pixels, applied when the tool re-encodes an image                                |
+| `pngToWebp`      | `boolean`  | `false`                                                  | Convert PNG images to WebP                                                                    |
+| `jpgToWebp`      | `boolean`  | `false`                                                  | Convert JPG images to WebP                                                                    |
+| `tiffToJpg`      | `boolean`  | `false`                                                  | Convert TIFF images to JPG instead of WebP                                                    |
+| `concurrency`    | `number`   | `3`                                                      | How many images a batch processes at the same time, from 1 to 10                              |
+| `qualitySteps`   | `number[]` | `[92, 80, 70, 60, 50, 40]`                               | Qualities tried in turn, highest first, until the file fits `imageMaxSize`                    |
+| `scanLimit`      | `number`   | `500`                                                    | Max number of images listed per scan, largest first                                           |
+| `editorSettings` | `string[]` | `['pngToWebp', 'jpgToWebp', 'tiffToJpg', 'concurrency']` | The settings editors can change in the tool's Settings dialog                                 |
+
+### Choosing what editors can change
+
+Every setting has a value in the plugin config. `editorSettings` lists the ones editors can also change in the Studio, from the tool's ⚙ Settings dialog. It accepts `imageMaxSize`, `imageMaxWidth`, `pngToWebp`, `jpgToWebp`, `tiffToJpg` and `concurrency`.
+
+```ts
+imageResizerPlugin({
+  // Everyone converts PNG to WebP, and editors cannot turn it off
+  pngToWebp: true,
+  // Editors start at 10 MB and 4 images at a time, and can change both
+  imageMaxSize: 10 * 1000 * 1000,
+  concurrency: 4,
+  editorSettings: ['imageMaxSize', 'concurrency'],
+})
+```
+
+- A setting that is listed uses the value from the config until the editor changes it. Their choice is saved in their browser and applies to them only.
+- A setting that is not listed always uses the value from the config. A choice an editor saved before you removed it from the list is ignored.
+- `editorSettings: []` removes the Settings button.
+- `validateImageSize` always uses the `imageMaxSize` from the config, whatever an editor chose in the tool.
 
 ## Translations
 

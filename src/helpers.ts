@@ -10,27 +10,49 @@ export interface ImageResizerOptions {
   imageMaxSize?: number
   /** Max image width in pixels. Default: 6000 */
   imageMaxWidth?: number
+  /** Convert PNG images to WebP. Default: false */
+  pngToWebp?: boolean
+  /** Convert JPG images to WebP. Default: false */
+  jpgToWebp?: boolean
+  /** Convert TIFF images to JPG instead of WebP. Default: false */
+  tiffToJpg?: boolean
+  /** How many images a batch run processes at the same time, from 1 to 10. Default: 3 */
+  concurrency?: number
+  /** Qualities tried in turn, highest first, until the file fits `imageMaxSize`. Default: [92, 80, 70, 60, 50, 40] */
+  qualitySteps?: number[]
+  /** Max number of images listed per scan, largest first. Default: 500 */
+  scanLimit?: number
+  /**
+   * The settings editors can change in the tool's Settings dialog. Their choice
+   * is saved in their browser and replaces the value set here. Every other
+   * setting always uses the value set here. Pass `[]` to remove the dialog.
+   * Default: ['pngToWebp', 'jpgToWebp', 'tiffToJpg', 'concurrency']
+   */
+  editorSettings?: EditorSetting[]
 }
+
+/**
+ * A setting that `editorSettings` can open to editors.
+ *
+ * @public
+ */
+export type EditorSetting =
+  | 'imageMaxSize'
+  | 'imageMaxWidth'
+  | 'pngToWebp'
+  | 'jpgToWebp'
+  | 'tiffToJpg'
+  | 'concurrency'
+
+/** What the tool runs with: the plugin options, or the editor's own choice where allowed */
+export type ToolSettings = Required<Pick<ImageResizerOptions, EditorSetting>>
 
 export type Violation = 'format' | 'width' | 'size'
-/** `hidden` is an image skipped in an earlier scan: only listed on request */
+/** `hidden` is an image skipped or found unprocessable in an earlier scan: only listed on request */
 export type ProcessStatus = 'idle' | 'processing' | 'done' | 'skipped' | 'hidden' | 'error'
 
-/** User-configurable format conversion toggles */
-export interface ConversionSettings {
-  /** Convert PNG images to WebP */
-  pngToWebp: boolean
-  /** Convert JPG images to WebP */
-  jpgToWebp: boolean
-  /** Convert TIFF images to JPG (instead of WebP) */
-  tiffToJpg: boolean
-}
-
-export const DEFAULT_SETTINGS: ConversionSettings = {
-  pngToWebp: false,
-  jpgToWebp: false,
-  tiffToJpg: false,
-}
+/** Format conversion toggles */
+export type ConversionSettings = Pick<ToolSettings, 'pngToWebp' | 'jpgToWebp' | 'tiffToJpg'>
 
 export interface ImageAsset {
   _id: string
@@ -56,7 +78,17 @@ const DEFAULTS: Required<ImageResizerOptions> = {
   imageAccept: 'image/jpeg, image/png, image/gif, image/webp',
   imageMaxSize: 20 * 1000 * 1000,
   imageMaxWidth: 6000,
+  pngToWebp: false,
+  jpgToWebp: false,
+  tiffToJpg: false,
+  concurrency: 3,
+  qualitySteps: [92, 80, 70, 60, 50, 40],
+  scanLimit: 500,
+  editorSettings: ['pngToWebp', 'jpgToWebp', 'tiffToJpg', 'concurrency'],
 }
+
+/** The plugin options with their defaults filled in */
+export let CONFIG = DEFAULTS
 
 /** @public */
 export let IMAGE_ACCEPT = DEFAULTS.imageAccept
@@ -66,10 +98,10 @@ export let IMAGE_MAX_SIZE = DEFAULTS.imageMaxSize
 export let IMAGE_MAX_WIDTH = DEFAULTS.imageMaxWidth
 
 export function applyConfig(options?: ImageResizerOptions) {
-  const resolved = {...DEFAULTS, ...options}
-  IMAGE_ACCEPT = resolved.imageAccept
-  IMAGE_MAX_SIZE = resolved.imageMaxSize
-  IMAGE_MAX_WIDTH = resolved.imageMaxWidth
+  CONFIG = {...DEFAULTS, ...options}
+  IMAGE_ACCEPT = CONFIG.imageAccept
+  IMAGE_MAX_SIZE = CONFIG.imageMaxSize
+  IMAGE_MAX_WIDTH = CONFIG.imageMaxWidth
 }
 
 // ─── constants ──────────────────────────────────────────────────────────────
@@ -84,15 +116,80 @@ export const MIME_FORMAT_MAP: Record<string, string> = {
   'image/webp': 'webp',
 }
 
-/** Quality steps to try when the image exceeds the size budget (high → low) */
-export const QUALITY_STEPS = [92, 80, 70, 60, 50, 40]
-
 /** Choices for how many images a batch run processes at the same time */
 export const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-export const DEFAULT_CONCURRENCY = 3
 
-/** The conversion toggles that decide which assets a scan flags */
-type ScanSettings = Pick<ConversionSettings, 'pngToWebp' | 'jpgToWebp'>
+/** The settings that decide what a scan lists */
+type ScanSettings = Omit<ToolSettings, 'concurrency'>
+
+/** A failure that trying again cannot fix, so the image is left out of later scans. */
+export class PermanentError extends Error {}
+
+/**
+ * True for a GIF, which no setting can make processable: `q` does not apply to
+ * it, so a heavy one only ever "fits" by losing its frames.
+ */
+export const isUnprocessable = (mimeType: string) => mimeType === 'image/gif'
+
+// ─── editor settings ────────────────────────────────────────────────────────
+
+const KV_SETTINGS_KEY = 'image-resizer-settings'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/** True when a saved value is one the Settings dialog could have produced. */
+function isValidSetting(key: EditorSetting, value: unknown): boolean {
+  if (key === 'concurrency') return CONCURRENCY_OPTIONS.some((option) => option === value)
+  if (key === 'imageMaxSize' || key === 'imageMaxWidth') {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+  }
+  return typeof value === 'boolean'
+}
+
+/** The editor's saved choices: none when nothing is saved or the data is corrupt. */
+function readSaved(): Record<string, unknown> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(KV_SETTINGS_KEY) ?? '{}')
+    if (isRecord(saved)) return saved
+  } catch {
+    // ignore corrupt data
+  }
+  return {}
+}
+
+/**
+ * The plugin options, with the editor's saved choice for each setting listed in
+ * `editorSettings`. A choice saved for a setting that is no longer listed is ignored.
+ */
+export function loadSettings(): ToolSettings {
+  const settings: ToolSettings = {
+    imageMaxSize: CONFIG.imageMaxSize,
+    imageMaxWidth: CONFIG.imageMaxWidth,
+    pngToWebp: CONFIG.pngToWebp,
+    jpgToWebp: CONFIG.jpgToWebp,
+    tiffToJpg: CONFIG.tiffToJpg,
+    concurrency: CONFIG.concurrency,
+  }
+  const saved = readSaved()
+  for (const key of CONFIG.editorSettings) {
+    if (isValidSetting(key, saved[key])) Object.assign(settings, {[key]: saved[key]})
+  }
+  return settings
+}
+
+/**
+ * Saves one choice of the editor. The settings they never touched are not
+ * saved, so those keep following the plugin options.
+ */
+export function saveSetting<K extends EditorSetting>(key: K, value: ToolSettings[K]): void {
+  try {
+    localStorage.setItem(KV_SETTINGS_KEY, JSON.stringify({...readSaved(), [key]: value}))
+  } catch {
+    // Storage full or blocked: the choice only lasts until the page is reloaded
+  }
+}
 
 // ─── scan rules (single source of truth) ────────────────────────────────────
 //
@@ -111,7 +208,7 @@ type ScanSettings = Pick<ConversionSettings, 'pngToWebp' | 'jpgToWebp'>
  * out: replacing one with a local upload would break its link to the library.
  */
 export function buildScanFilter(settings: ScanSettings): string {
-  const clauses = [`mimeType == "image/tiff"`, `size > ${IMAGE_MAX_SIZE}`]
+  const clauses = [`mimeType == "image/tiff"`, `size > ${settings.imageMaxSize}`]
   if (settings.pngToWebp) clauses.push(`mimeType == "image/png"`)
   if (settings.jpgToWebp) clauses.push(`mimeType == "image/jpeg"`)
   return `!defined(media) && (${clauses.join(' || ')})`
@@ -126,12 +223,12 @@ export function getViolations(
   if (asset.mimeType === 'image/tiff') v.push('format')
   if (settings.pngToWebp && asset.mimeType === 'image/png') v.push('format')
   if (settings.jpgToWebp && asset.mimeType === 'image/jpeg') v.push('format')
-  if (asset.size > IMAGE_MAX_SIZE) v.push('size')
+  if (asset.size > settings.imageMaxSize) v.push('size')
   // A width above the cap is only worth acting on when the asset is already
   // being re-encoded for another reason (format or filesize). A wide-but-light
-  // image (over IMAGE_MAX_WIDTH yet under IMAGE_MAX_SIZE) is served resized by
+  // image (over the max width yet under the max size) is served resized by
   // the Sanity CDN anyway, so re-encoding it in place would be pointless.
-  if (asset.width > IMAGE_MAX_WIDTH && v.length > 0) v.push('width')
+  if (asset.width > settings.imageMaxWidth && v.length > 0) v.push('width')
   return v
 }
 
@@ -165,14 +262,16 @@ async function assertAnimationKept(sourceUrl: string, output: Blob): Promise<voi
   // An error page is not an animated WebP either: without this it would pass.
   if (!source.ok) throw new Error(`Fetch failed (HTTP ${source.status})`)
   if (source.body && (await isAnimatedWebp(source.body))) {
-    throw new Error('This animated WebP is too large to re-encode without losing its animation')
+    throw new PermanentError(
+      'This animated WebP is too large to re-encode without losing its animation',
+    )
   }
 }
 
 /**
  * Uses the Sanity Image API to resize/re-encode an image server-side.
  * Appends URL parameters (`w`, `fm`, `q`) and progressively lowers
- * quality until the result fits within `IMAGE_MAX_SIZE`.
+ * quality until the result fits within `settings.imageMaxSize`.
  *
  * Past 256 megapixels (width × height × frames) the Image API answers with a
  * static first frame instead of an error. The caller deletes the original, so
@@ -182,24 +281,23 @@ export async function processImage(
   url: string,
   inputMimeType: string,
   currentWidth: number,
-  settings: ConversionSettings,
+  settings: ToolSettings,
 ): Promise<{blob: Blob; outFormat: string}> {
-  // `q` does not apply to GIF, so a heavy one only ever "fits" by losing its frames.
-  if (inputMimeType === 'image/gif') {
-    throw new Error('GIF files cannot be compressed without risking their animation')
+  if (isUnprocessable(inputMimeType)) {
+    throw new PermanentError('GIF files cannot be compressed without risking their animation')
   }
 
   const outFormat = outputFormat(inputMimeType, settings)
 
   const transformUrl = new URL(url)
   transformUrl.searchParams.set('fm', outFormat)
-  transformUrl.searchParams.set('w', String(Math.min(currentWidth, IMAGE_MAX_WIDTH)))
+  transformUrl.searchParams.set('w', String(Math.min(currentWidth, settings.imageMaxWidth)))
 
-  const maxSizeMB = IMAGE_MAX_SIZE / 1e6
+  const maxSizeMB = settings.imageMaxSize / 1e6
 
   // PNG is lossless: the `q` parameter has no effect, so stepping through every
   // quality level would just re-download identical bytes. Fetch once instead.
-  const qualitySteps = outFormat === 'png' ? [undefined] : QUALITY_STEPS
+  const qualitySteps = outFormat === 'png' ? [undefined] : CONFIG.qualitySteps
 
   // Quality steps are tried one at a time on purpose: each download is
   // large and the first one that fits the budget wins.
@@ -211,21 +309,21 @@ export async function processImage(
     if (!res.ok) throw new Error(`Fetch failed (HTTP ${res.status})`)
 
     // The header already says it is over budget: don't download the body.
-    if (Number(res.headers.get('content-length')) > IMAGE_MAX_SIZE) {
+    if (Number(res.headers.get('content-length')) > settings.imageMaxSize) {
       void res.body?.cancel()
       continue
     }
 
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     const blob = await res.blob()
-    if (blob.size > IMAGE_MAX_SIZE) continue
+    if (blob.size > settings.imageMaxSize) continue
 
     // oxlint-disable-next-line no-await-in-loop -- runs once, right before returning
     if (inputMimeType === 'image/webp') await assertAnimationKept(url, blob)
     return {blob, outFormat}
   }
 
-  throw new Error(`Cannot compress image below ${maxSizeMB} MB`)
+  throw new PermanentError(`Cannot compress image below ${maxSizeMB} MB`)
 }
 
 /**
@@ -243,32 +341,45 @@ export function isLargerThanOriginal(
 
 const KV_SKIPPED_KEY = 'image-resizer-skipped'
 
+/** Keys made with WebP output and the default quality steps carry no suffix, as before 2.4. */
+const DEFAULT_VARIANT = `|webp|${DEFAULTS.qualitySteps.join()}`
+
 /**
- * Identifies a skip: the image plus the plugin options it was skipped under, so
- * changing an option offers the image again. The conversion toggles are left
- * out because only → WebP conversions can skip, and turning one off already
- * stops flagging the image.
+ * Identifies a skip: the image plus everything that decided its outcome (the
+ * limits, the output format and the quality steps), so changing one of them
+ * offers the image again. An unprocessable image stays left out whatever changes.
  */
-export function skipKey(assetId: string): string {
-  return `${assetId}|${IMAGE_MAX_SIZE}|${IMAGE_MAX_WIDTH}`
+export function skipKey(
+  asset: Pick<ImageAsset, '_id' | 'mimeType'>,
+  settings: ScanSettings,
+): string {
+  if (isUnprocessable(asset.mimeType)) return asset._id
+  const variant = `|${outputFormat(asset.mimeType, settings)}|${CONFIG.qualitySteps.join()}`
+  return `${asset._id}|${settings.imageMaxSize}|${settings.imageMaxWidth}${variant === DEFAULT_VARIANT ? '' : variant}`
 }
 
-/** Reads the `skipKey`s of every image skipped in this browser. */
-export function loadSkipped(): Set<unknown> {
+/** Reads every image left out in this browser: its `skipKey` and the reason, when known. */
+export function loadSkipped(): Map<unknown, unknown> {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(KV_SKIPPED_KEY) ?? '[]')
-    if (Array.isArray(parsed)) return new Set(parsed)
+    const parsed: unknown = JSON.parse(localStorage.getItem(KV_SKIPPED_KEY) ?? '{}')
+    // Before 2.4 this was a list of keys, without the reason
+    if (Array.isArray(parsed)) return new Map(parsed.map((key) => [key, null]))
+    if (isRecord(parsed)) return new Map(Object.entries(parsed))
   } catch {
     // ignore corrupt data
   }
-  return new Set()
+  return new Map()
 }
 
-/** Leaves an image out of the next scans, until a plugin option changes. */
-export function rememberSkipped(assetId: string): void {
+/** Leaves an image out of the next scans, until a setting that decided its outcome changes. */
+export function rememberSkipped(
+  asset: Pick<ImageAsset, '_id' | 'mimeType'>,
+  settings: ScanSettings,
+  reason: string,
+): void {
   try {
-    const skipped = loadSkipped().add(skipKey(assetId))
-    localStorage.setItem(KV_SKIPPED_KEY, JSON.stringify([...skipped]))
+    const skipped = loadSkipped().set(skipKey(asset, settings), reason)
+    localStorage.setItem(KV_SKIPPED_KEY, JSON.stringify(Object.fromEntries(skipped)))
   } catch {
     // Storage full or blocked: the image is simply listed again next time
   }
@@ -280,16 +391,19 @@ export function rememberSkipped(assetId: string): void {
  */
 export function toImageAssets(
   raw: Omit<ImageAsset, 'violations' | 'status'>[],
-  skipped: Set<unknown>,
+  skipped: Map<unknown, unknown>,
   settings: ScanSettings,
   limit: number,
 ): ImageAsset[] {
-  const assets = raw.map((a): ImageAsset =>
-    Object.assign(a, {
+  const assets = raw.map((a): ImageAsset => {
+    const key = skipKey(a, settings)
+    const reason = skipped.get(key)
+    return Object.assign(a, {
       violations: getViolations(a, settings),
-      status: skipped.has(skipKey(a._id)) ? ('hidden' as const) : ('idle' as const),
-    }),
-  )
+      status: skipped.has(key) ? ('hidden' as const) : ('idle' as const),
+      error: typeof reason === 'string' ? reason : undefined,
+    })
+  })
   return [
     ...assets.filter((a) => a.status === 'idle').slice(0, limit),
     ...assets.filter((a) => a.status === 'hidden'),
@@ -303,10 +417,6 @@ interface RefPatchValue {
   _type: 'reference'
   _ref: string
   [key: string]: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 /**

@@ -18,6 +18,10 @@ import {ImageResizerView} from './tool/ImageResizer'
  *       imageAccept: 'image/jpeg, image/png, image/gif, image/webp',
  *       imageMaxSize: 20 * 1000 * 1000,
  *       imageMaxWidth: 6000,
+ *       // Set by the developer for everyone
+ *       pngToWebp: true,
+ *       // The only setting editors can change in the Studio
+ *       editorSettings: ['concurrency'],
  *     }),
  *   ],
  * })
