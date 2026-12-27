@@ -3,7 +3,6 @@ import {CogIcon} from '@sanity/icons/Cog'
 import {ErrorOutlineIcon} from '@sanity/icons/ErrorOutline'
 import {RefreshIcon} from '@sanity/icons/Refresh'
 import {
-  Badge,
   Box,
   Button,
   Card,
@@ -11,6 +10,7 @@ import {
   Dialog,
   Flex,
   Heading,
+  Select,
   Spinner,
   Stack,
   Switch,
@@ -23,8 +23,10 @@ import {useTranslation} from 'sanity/i18n'
 import {
   type ConversionSettings,
   type ImageAsset,
+  type ProcessStatus,
   API_VERSION,
-  CONCURRENCY,
+  CONCURRENCY_OPTIONS,
+  DEFAULT_CONCURRENCY,
   DEFAULT_SETTINGS,
   IMAGE_MAX_SIZE,
   IMAGE_MAX_WIDTH,
@@ -32,6 +34,7 @@ import {
   buildScanFilter,
   copyAssetMetadata,
   getViolations,
+  isLargerThanOriginal,
   processImage,
 } from '../helpers'
 import {imageResizerLocaleNamespace} from '../i18n'
@@ -41,6 +44,28 @@ import {AssetCard} from './components/AssetCard'
 const SCAN_LIMIT = 500
 
 const KV_SETTINGS_KEY = 'image-resizer-settings'
+
+interface ToolSettings extends ConversionSettings {
+  /** How many images a batch run processes at the same time */
+  concurrency: number
+}
+
+const DEFAULT_TOOL_SETTINGS: ToolSettings = {
+  ...DEFAULT_SETTINGS,
+  concurrency: DEFAULT_CONCURRENCY,
+}
+
+type StatusFilter = 'all' | ProcessStatus
+
+/** Status filter buttons, in display order. */
+const STATUS_FILTERS = [
+  {status: 'all', label: 'status.all', tone: 'default'},
+  {status: 'idle', label: 'status.pending', tone: 'caution'},
+  {status: 'processing', label: 'status.processing', tone: 'primary'},
+  {status: 'done', label: 'status.done', tone: 'positive'},
+  {status: 'skipped', label: 'status.skipped', tone: 'default'},
+  {status: 'error', label: 'status.failed', tone: 'critical'},
+] as const
 
 const mb = (bytes: number) => (bytes / 1e6).toFixed(1)
 
@@ -54,7 +79,12 @@ function readBool(source: Record<string, unknown>, key: keyof ConversionSettings
   return typeof value === 'boolean' ? value : DEFAULT_SETTINGS[key]
 }
 
-function loadSettings(): ConversionSettings {
+/** Reads the persisted concurrency, falling back when it is not an offered choice. */
+function readConcurrency(value: unknown): number {
+  return CONCURRENCY_OPTIONS.find((option) => option === value) ?? DEFAULT_CONCURRENCY
+}
+
+function loadSettings(): ToolSettings {
   try {
     const raw = localStorage.getItem(KV_SETTINGS_KEY)
     if (raw) {
@@ -64,13 +94,14 @@ function loadSettings(): ConversionSettings {
           pngToWebp: readBool(parsed, 'pngToWebp'),
           jpgToWebp: readBool(parsed, 'jpgToWebp'),
           tiffToJpg: readBool(parsed, 'tiffToJpg'),
+          concurrency: readConcurrency(parsed.concurrency),
         }
       }
     }
   } catch {
     // ignore corrupt data
   }
-  return DEFAULT_SETTINGS
+  return DEFAULT_TOOL_SETTINGS
 }
 
 /**
@@ -88,7 +119,10 @@ export function ImageResizerView() {
   const [totalMatches, setTotalMatches] = useState(0)
   const [processingAll, setProcessingAll] = useState(false)
   const [batchTotal, setBatchTotal] = useState(0)
-  const [settings, setSettings] = useState<ConversionSettings>(loadSettings)
+  const [stopping, setStopping] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [settings, setSettings] = useState<ToolSettings>(loadSettings)
+  const {pngToWebp, jpgToWebp, concurrency} = settings
   const [showSettings, setShowSettings] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
 
@@ -96,16 +130,13 @@ export function ImageResizerView() {
   const maxSizeMb = IMAGE_MAX_SIZE / 1e6
 
   /** Wraps setSettings to also persist to localStorage. */
-  const updateSettings = useCallback(
-    (updater: (prev: ConversionSettings) => ConversionSettings) => {
-      setSettings((prev) => {
-        const next = updater(prev)
-        localStorage.setItem(KV_SETTINGS_KEY, JSON.stringify(next))
-        return next
-      })
-    },
-    [],
-  )
+  const updateSettings = useCallback((updater: (prev: ToolSettings) => ToolSettings) => {
+    setSettings((prev) => {
+      const next = updater(prev)
+      localStorage.setItem(KV_SETTINGS_KEY, JSON.stringify(next))
+      return next
+    })
+  }, [])
 
   // Ref keeps processAll's sequential loop in sync with latest state
   const assetsRef = useRef(assets)
@@ -126,12 +157,16 @@ export function ImageResizerView() {
 
   // ── data fetching ───────────────────────────────────────────────────────
 
+  // Id of the latest scan, so a slower earlier one can't overwrite its results
+  const scanRef = useRef(0)
+
   /** Fetches the image assets worth processing (largest first). */
   const fetchAssets = useCallback(async () => {
+    const scan = ++scanRef.current
     setLoading(true)
     setScanError(null)
     try {
-      const filter = buildScanFilter(settings)
+      const filter = buildScanFilter({pngToWebp, jpgToWebp})
       // The list is essential; the count only feeds the truncation banner, so a
       // failing count must never blank an otherwise-successful scan.
       const [listRes, countRes] = await Promise.allSettled([
@@ -143,12 +178,16 @@ export function ImageResizerView() {
         ),
         client.fetch<number>(`count(*[_type == "sanity.imageAsset" && (${filter})])`),
       ])
+      if (scan !== scanRef.current) return
       if (listRes.status === 'rejected') throw listRes.reason
       const raw = listRes.value
       setTotalMatches(countRes.status === 'fulfilled' ? (countRes.value ?? raw.length) : raw.length)
       setAssets(
         raw.map((a): ImageAsset =>
-          Object.assign(a, {violations: getViolations(a, settings), status: 'idle' as const}),
+          Object.assign(a, {
+            violations: getViolations(a, {pngToWebp, jpgToWebp}),
+            status: 'idle' as const,
+          }),
         ),
       )
     } catch (err: unknown) {
@@ -156,12 +195,12 @@ export function ImageResizerView() {
       setAssets([])
       setTotalMatches(0)
     } finally {
-      setLoading(false)
+      if (scan === scanRef.current) setLoading(false)
     }
-  }, [client, settings])
+  }, [client, pngToWebp, jpgToWebp])
 
   useEffect(() => {
-    // Initial scan on mount (and re-scan when settings change).
+    // Initial scan on mount (and re-scan when a setting changes what is flagged).
     // oxlint-disable-next-line react/set-state-in-effect -- fetch-on-mount
     void fetchAssets()
   }, [fetchAssets])
@@ -195,17 +234,14 @@ export function ImageResizerView() {
           settings,
         )
 
-        // Skip only when filesize is the *sole* reason to process and the
-        // re-encode didn't actually shrink it. Format/width conversions are
-        // worth keeping even at equal size (processImage already guarantees
-        // the result is within the size budget).
-        const sizeOnly = asset.violations.length === 1 && asset.violations[0] === 'size'
-        if (sizeOnly && blob.size >= asset.size) {
+        // Stop before anything is uploaded or deleted
+        if (isLargerThanOriginal(asset, blob.size)) {
           updateAsset(asset._id, {
-            status: 'error',
+            status: 'skipped',
             error: t('asset.skip-not-smaller', {
-              newSize: mb(blob.size),
-              oldSize: mb(asset.size),
+              // Two decimals: small files would often round to the same 0.1 MB
+              newSize: (blob.size / 1e6).toFixed(2),
+              oldSize: (asset.size / 1e6).toFixed(2),
             }),
           })
           return
@@ -215,15 +251,18 @@ export function ImageResizerView() {
         const baseName = asset.originalFilename?.replace(/\.[^.]+$/, '') || 'image'
         const newAsset = await client.assets.upload('image', blob, {
           filename: `${baseName}.${outFormat}`,
-          contentType: `image/${outFormat}`,
+          contentType: blob.type,
         })
 
         // 2b — Copy metadata to the new asset and fetch all referencing
-        //      documents concurrently (independent operations).
+        //      documents concurrently (independent operations). `raw` so drafts
+        //      and release versions are re-linked too.
         const [refDocs] = await Promise.all([
-          client.fetch<{_id: string; [k: string]: unknown}[]>(`*[references($id)]`, {
-            id: asset._id,
-          }),
+          client.fetch<{_id: string; [k: string]: unknown}[]>(
+            `*[references($id)]`,
+            {id: asset._id},
+            {perspective: 'raw'},
+          ),
           copyAssetMetadata(client, asset._id, newAsset._id),
         ])
 
@@ -272,7 +311,7 @@ export function ImageResizerView() {
   // ── batch processing ────────────────────────────────────────────────────
 
   /**
-   * Processes all pending / failed assets with up to `CONCURRENCY`
+   * Processes all pending / failed assets with up to `concurrency`
    * tasks running in parallel using a simple worker-pool pattern.
    */
   const processAll = useCallback(async () => {
@@ -282,6 +321,7 @@ export function ImageResizerView() {
 
     setBatchIds(new Set(pending.map((a) => a._id)))
     setBatchTotal(pending.length)
+    setStopping(false)
     setProcessingAll(true)
 
     let idx = 0
@@ -294,15 +334,16 @@ export function ImageResizerView() {
       }
     }
 
-    // Spawn `CONCURRENCY` workers that all pull from the same queue
-    await Promise.all(Array.from({length: CONCURRENCY}, () => next()))
+    // Spawn `concurrency` workers that all pull from the same queue
+    await Promise.all(Array.from({length: concurrency}, () => next()))
 
     setProcessingAll(false)
-  }, [processAsset])
+  }, [processAsset, concurrency])
 
   /** Cancels the batch queue (in-flight items finish, no new ones start). */
   const stopProcessing = useCallback(() => {
     cancelRef.current = true
+    setStopping(true)
   }, [])
 
   // ── derived state (memoised) ────────────────────────────────────────────
@@ -310,21 +351,19 @@ export function ImageResizerView() {
   /** Aggregated counts + totals computed in a single pass. */
   const counts = useMemo(() => {
     const acc = {
-      pending: 0,
+      all: assets.length,
+      idle: 0,
       processing: 0,
       done: 0,
+      skipped: 0,
       error: 0,
       flaggedBytes: 0,
       reclaimedBytes: 0,
     }
     for (const a of assets) {
-      if (a.status === 'idle') acc.pending++
-      else if (a.status === 'processing') acc.processing++
-      else if (a.status === 'done') {
-        acc.done++
-        if (a.newSize != null) acc.reclaimedBytes += Math.max(0, a.size - a.newSize)
-      } else if (a.status === 'error') acc.error++
+      acc[a.status]++
       acc.flaggedBytes += a.size
+      if (a.newSize != null) acc.reclaimedBytes += Math.max(0, a.size - a.newSize)
     }
     return acc
   }, [assets])
@@ -332,7 +371,7 @@ export function ImageResizerView() {
   /** Completed items within the current batch run (for the progress bar). */
   const batchDone = useMemo(
     () =>
-      assets.filter((a) => batchIds.has(a._id) && (a.status === 'done' || a.status === 'error'))
+      assets.filter((a) => batchIds.has(a._id) && a.status !== 'idle' && a.status !== 'processing')
         .length,
     [assets, batchIds],
   )
@@ -340,7 +379,15 @@ export function ImageResizerView() {
   const batchPct = batchTotal > 0 ? Math.min(100, Math.round((batchDone / batchTotal) * 100)) : 0
 
   /** Assets a batch run would act on: idle plus previously failed (retry). */
-  const actionable = counts.pending + counts.error
+  const actionable = counts.idle + counts.error
+
+  /** True while any image is in flight, whether from a batch or a single card. */
+  const busy = processingAll || counts.processing > 0
+
+  // A filter that no longer matches anything falls back to showing everything.
+  const activeFilter = counts[statusFilter] > 0 ? statusFilter : 'all'
+  const visibleAssets =
+    activeFilter === 'all' ? assets : assets.filter((a) => a.status === activeFilter)
 
   // ── navigation guards ───────────────────────────────────────────────────
 
@@ -410,38 +457,29 @@ export function ImageResizerView() {
               aria-label={t('action.settings')}
               title={t('action.settings')}
               onClick={() => setShowSettings(true)}
-              disabled={processingAll}
+              disabled={busy}
             />
             <Button
               icon={RefreshIcon}
               text={t('action.refresh')}
               mode="ghost"
               onClick={fetchAssets}
-              disabled={loading || processingAll}
+              disabled={loading || busy}
             />
-            {actionable > 0 && counts.processing === 0 && (
+            {actionable > 0 && !processingAll && (
               <Button
                 text={t('action.process-all', {count: actionable})}
                 tone="primary"
                 onClick={() => setShowConfirm(true)}
-                disabled={loading}
-              />
-            )}
-            {counts.processing > 0 && (
-              <Button
-                text={t('action.finish-ongoing', {
-                  count: counts.processing,
-                })}
-                tone="caution"
-                onClick={stopProcessing}
+                disabled={loading || busy}
               />
             )}
           </Flex>
         </Flex>
 
-        {/* ── Summary: totals, status badges, batch progress ─────────── */}
+        {/* ── Summary: totals, status filter, batch progress ─────────── */}
         {showSummary && (
-          <Card padding={4} radius={3} border>
+          <Card padding={4} radius={3} border style={{position: 'sticky', top: 0, zIndex: 1}}>
             <Stack gap={4}>
               <Flex align="center" justify="space-between" gap={4} wrap="wrap">
                 <Stack gap={2}>
@@ -459,60 +497,54 @@ export function ImageResizerView() {
                     </Text>
                   )}
                 </Stack>
-                <Flex gap={2} wrap="wrap" align="center">
-                  {counts.pending > 0 && (
-                    <Badge tone="caution" fontSize={1}>
-                      {t('status.pending', {count: counts.pending})}
-                    </Badge>
-                  )}
-                  {counts.processing > 0 && (
-                    <Badge tone="primary" fontSize={1}>
-                      {t('status.processing', {count: counts.processing})}
-                    </Badge>
-                  )}
-                  {counts.done > 0 && (
-                    <Badge tone="positive" fontSize={1}>
-                      {t('status.done', {count: counts.done})}
-                    </Badge>
-                  )}
-                  {counts.error > 0 && (
-                    <Badge tone="critical" fontSize={1}>
-                      {t('status.failed', {count: counts.error})}
-                    </Badge>
+                <Flex gap={1} wrap="wrap">
+                  {STATUS_FILTERS.map(
+                    ({status, label, tone}) =>
+                      counts[status] > 0 && (
+                        <Button
+                          key={status}
+                          text={t(label, {count: counts[status]})}
+                          tone={tone}
+                          mode="bleed"
+                          fontSize={1}
+                          padding={2}
+                          selected={activeFilter === status}
+                          aria-pressed={activeFilter === status}
+                          onClick={() => setStatusFilter(status)}
+                        />
+                      ),
                   )}
                 </Flex>
               </Flex>
 
               {processingAll && batchTotal > 0 && (
                 <Stack gap={2}>
-                  <Flex justify="space-between" gap={3}>
+                  <Flex align="center" justify="space-between" gap={3}>
                     <Text size={1} muted>
                       {t('progress.batch', {
                         done: batchDone,
                         total: batchTotal,
+                      })}{' '}
+                      ({batchPct}%)
+                    </Text>
+                    <Button
+                      text={t(stopping ? 'action.stopping' : 'action.finish-ongoing', {
+                        count: counts.processing,
                       })}
-                    </Text>
-                    <Text size={1} muted>
-                      {batchPct}%
-                    </Text>
-                  </Flex>
-                  <Card
-                    radius="full"
-                    tone="transparent"
-                    border
-                    overflow="hidden"
-                    style={{height: 8}}
-                    aria-hidden
-                  >
-                    <Box
-                      style={{
-                        height: '100%',
-                        width: `${batchPct}%`,
-                        background: 'var(--card-focus-ring-color)',
-                        transition: 'width 200ms ease',
-                      }}
+                      tone="caution"
+                      mode="ghost"
+                      fontSize={1}
+                      padding={2}
+                      onClick={stopProcessing}
+                      disabled={stopping}
                     />
-                  </Card>
+                  </Flex>
+                  <progress
+                    value={batchDone}
+                    max={batchTotal}
+                    aria-label={t('progress.batch', {done: batchDone, total: batchTotal})}
+                    style={{width: '100%', accentColor: 'var(--card-focus-ring-color)'}}
+                  />
                 </Stack>
               )}
             </Stack>
@@ -557,12 +589,13 @@ export function ImageResizerView() {
           </Card>
         ) : (
           <Stack gap={2}>
-            {assets.map((asset) => (
+            {visibleAssets.map((asset) => (
               <AssetCard
                 key={asset._id}
                 asset={asset}
                 onProcess={processAsset}
                 settings={settings}
+                disabled={processingAll}
               />
             ))}
           </Stack>
@@ -651,6 +684,32 @@ export function ImageResizerView() {
               <Text size={1} muted>
                 {t('settings.apply-hint')}
               </Text>
+              <Flex as="label" align="center" justify="space-between" gap={3}>
+                <Stack gap={2} flex={1}>
+                  <Text size={1} weight="medium">
+                    {t('settings.concurrency')}
+                  </Text>
+                  <Text size={1} muted>
+                    {t('settings.concurrency-hint')}
+                  </Text>
+                </Stack>
+                <Box style={{width: 72, flexShrink: 0}}>
+                  <Select
+                    fontSize={1}
+                    value={settings.concurrency}
+                    onChange={(e) => {
+                      const next = Number(e.currentTarget.value)
+                      updateSettings((s) => ({...s, concurrency: next}))
+                    }}
+                  >
+                    {CONCURRENCY_OPTIONS.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </Select>
+                </Box>
+              </Flex>
             </Stack>
           </Box>
         </Dialog>

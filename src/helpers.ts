@@ -1,4 +1,4 @@
-import {type CustomValidator, type SanityClient} from 'sanity'
+import type {CustomValidator, SanityClient} from 'sanity'
 
 // ─── types ──────────────────────────────────────────────────────────────────
 
@@ -13,7 +13,7 @@ export interface ImageResizerOptions {
 }
 
 export type Violation = 'format' | 'width' | 'size'
-export type ProcessStatus = 'idle' | 'processing' | 'done' | 'error'
+export type ProcessStatus = 'idle' | 'processing' | 'done' | 'skipped' | 'error'
 
 /** User-configurable format conversion toggles */
 export interface ConversionSettings {
@@ -40,6 +40,7 @@ export interface ImageAsset {
   width: number
   violations: Violation[]
   status: ProcessStatus
+  /** Why the asset failed or was skipped */
   error?: string
   /** Post-processing result info */
   newUrl?: string
@@ -80,38 +81,45 @@ export const MIME_FORMAT_MAP: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
-  'image/gif': 'gif',
 }
 
 /** Quality steps to try when the image exceeds the size budget (high → low) */
 export const QUALITY_STEPS = [92, 80, 70, 60, 50, 40]
 
-/** Number of assets to process in parallel during batch runs */
-export const CONCURRENCY = 3
+/** Choices for how many images a batch run processes at the same time */
+export const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+export const DEFAULT_CONCURRENCY = 3
+
+/** The conversion toggles that decide which assets a scan flags */
+type ScanSettings = Pick<ConversionSettings, 'pngToWebp' | 'jpgToWebp'>
 
 // ─── scan rules (single source of truth) ────────────────────────────────────
 //
 // `buildScanFilter` (server-side GROQ) and `getViolations` (client-side) must
 // stay in lock-step: an asset is fetched by the scan *iff* `getViolations`
 // would return at least one violation for it. Keep both in this section.
+// The one exception is Media Library assets, which only the filter excludes.
 
 /**
  * Builds the GROQ filter predicate selecting assets worth processing.
  *
  * Note: a width that exceeds the cap is intentionally NOT a selection
  * criterion on its own — see `getViolations`.
+ *
+ * Assets linked from a Media Library (they carry a `media` reference) are left
+ * out: replacing one with a local upload would break its link to the library.
  */
-export function buildScanFilter(settings: ConversionSettings): string {
+export function buildScanFilter(settings: ScanSettings): string {
   const clauses = [`mimeType == "image/tiff"`, `size > ${IMAGE_MAX_SIZE}`]
   if (settings.pngToWebp) clauses.push(`mimeType == "image/png"`)
   if (settings.jpgToWebp) clauses.push(`mimeType == "image/jpeg"`)
-  return clauses.join(' || ')
+  return `!defined(media) && (${clauses.join(' || ')})`
 }
 
 /** Checks which resize constraints the asset violates. */
 export function getViolations(
   asset: Pick<ImageAsset, 'mimeType' | 'size' | 'width'>,
-  settings: ConversionSettings,
+  settings: ScanSettings,
 ): Violation[] {
   const v: Violation[] = []
   if (asset.mimeType === 'image/tiff') v.push('format')
@@ -141,10 +149,33 @@ export function outputFormat(inputMimeType: string, settings: ConversionSettings
   return MIME_FORMAT_MAP[inputMimeType] ?? 'webp'
 }
 
+/** Reads a WebP header: animated files start with a `VP8X` chunk whose animation bit is set. */
+async function isAnimatedWebp(file: ReadableStream<Uint8Array>): Promise<boolean> {
+  const reader = file.getReader()
+  const {value} = await reader.read()
+  await reader.cancel()
+  if (!value) return false
+  return String.fromCharCode(...value.subarray(12, 16)) === 'VP8X' && (value[20] & 2) !== 0
+}
+
+async function assertAnimationKept(sourceUrl: string, output: Blob): Promise<void> {
+  if (await isAnimatedWebp(output.stream())) return
+  const source = await fetch(sourceUrl)
+  // An error page is not an animated WebP either: without this it would pass.
+  if (!source.ok) throw new Error(`Fetch failed (HTTP ${source.status})`)
+  if (source.body && (await isAnimatedWebp(source.body))) {
+    throw new Error('This animated WebP is too large to re-encode without losing its animation')
+  }
+}
+
 /**
  * Uses the Sanity Image API to resize/re-encode an image server-side.
  * Appends URL parameters (`w`, `fm`, `q`) and progressively lowers
- * quality until the downloaded blob fits within `IMAGE_MAX_SIZE`.
+ * quality until the result fits within `IMAGE_MAX_SIZE`.
+ *
+ * Past 256 megapixels (width × height × frames) the Image API answers with a
+ * static first frame instead of an error. The caller deletes the original, so
+ * a lost animation has to throw here.
  */
 export async function processImage(
   url: string,
@@ -152,6 +183,11 @@ export async function processImage(
   currentWidth: number,
   settings: ConversionSettings,
 ): Promise<{blob: Blob; outFormat: string}> {
+  // `q` does not apply to GIF, so a heavy one only ever "fits" by losing its frames.
+  if (inputMimeType === 'image/gif') {
+    throw new Error('GIF files cannot be compressed without risking their animation')
+  }
+
   const outFormat = outputFormat(inputMimeType, settings)
 
   const transformUrl = new URL(url)
@@ -173,14 +209,33 @@ export async function processImage(
     const res = await fetch(transformUrl.toString())
     if (!res.ok) throw new Error(`Fetch failed (HTTP ${res.status})`)
 
+    // The header already says it is over budget: don't download the body.
+    if (Number(res.headers.get('content-length')) > IMAGE_MAX_SIZE) {
+      void res.body?.cancel()
+      continue
+    }
+
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     const blob = await res.blob()
-    if (blob.size <= IMAGE_MAX_SIZE) {
-      return {blob, outFormat}
-    }
+    if (blob.size > IMAGE_MAX_SIZE) continue
+
+    // oxlint-disable-next-line no-await-in-loop -- runs once, right before returning
+    if (inputMimeType === 'image/webp') await assertAnimationKept(url, blob)
+    return {blob, outFormat}
   }
 
   throw new Error(`Cannot compress image below ${maxSizeMB} MB`)
+}
+
+/**
+ * True when re-encoding made the file bigger, so the original should be kept.
+ * TIFF is always replaced, whatever the size, because browsers can't display it.
+ */
+export function isLargerThanOriginal(
+  asset: Pick<ImageAsset, 'mimeType' | 'size'>,
+  newSize: number,
+): boolean {
+  return asset.mimeType !== 'image/tiff' && newSize > asset.size
 }
 
 // ─── reference re-linking ────────────────────────────────────────────────────
@@ -301,15 +356,17 @@ export async function copyAssetMetadata(
 
 // ─── validation ─────────────────────────────────────────────────────────────
 
-/** @public */
+/**
+ * Checks the accepted types and the size budget. Width alone is fine: the CDN
+ * serves a wide-but-light image resized, and the tool does not flag it either.
+ *
+ * @public
+ */
 export const validateImageSize: CustomValidator = async (value: any, context) => {
   if (!value?.asset?._ref) return true
 
   const client = context.getClient({apiVersion: API_VERSION})
-  const asset = await client.fetch(
-    `*[_id == $id][0]{ size, "width": metadata.dimensions.width, mimeType }`,
-    {id: value.asset._ref},
-  )
+  const asset = await client.fetch(`*[_id == $id][0]{ size, mimeType }`, {id: value.asset._ref})
 
   if (!asset) return true
 
@@ -322,10 +379,6 @@ export const validateImageSize: CustomValidator = async (value: any, context) =>
     const sizeMB = (asset.size / 1e6).toFixed(1)
     const maxMB = (IMAGE_MAX_SIZE / 1e6).toFixed(0)
     return `Image size (${sizeMB}MB) exceeds the maximum of ${maxMB}MB`
-  }
-
-  if (asset.width && asset.width > IMAGE_MAX_WIDTH) {
-    return `Image width (${asset.width}px) exceeds the maximum of ${IMAGE_MAX_WIDTH}px`
   }
 
   return true

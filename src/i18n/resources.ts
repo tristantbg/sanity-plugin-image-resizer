@@ -15,19 +15,25 @@ export default {
   'action.refresh': 'Refresh',
   /** Process-all button label ({{count}} = number of pending assets) */
   'action.process-all': 'Process All ({{count}})',
-  /** Label for the button that stops processing (with live count) */
-  'action.finish-ongoing': 'Finish ongoing tasks ({{count}})',
+  /** Button that stops the batch once the {{count}} images in progress are finished */
+  'action.finish-ongoing': 'Stop after current ({{count}})',
+  /** Same button once clicked, while the last {{count}} images finish */
+  'action.stopping': 'Stopping… {{count}} left',
   /** Accessible label for the icon-only settings button */
-  'action.settings': 'Conversion settings',
+  'action.settings': 'Settings',
 
-  // ── Status badges ───────────────────────────────────────────────────────
-  /** Pending badge ({{count}} = number) */
+  // ── Status filter ───────────────────────────────────────────────────────
+  /** Shows every asset ({{count}} = number) */
+  'status.all': 'All {{count}}',
+  /** Shows pending assets only */
   'status.pending': '{{count}} pending',
-  /** Processing badge */
+  /** Shows assets being processed only */
   'status.processing': '{{count}} processing',
-  /** Done badge */
+  /** Shows processed assets only */
   'status.done': '{{count}} done',
-  /** Failed badge */
+  /** Shows assets kept as they are because re-encoding made them larger */
+  'status.skipped': '{{count}} skipped',
+  /** Shows failed assets only */
   'status.failed': '{{count}} failed',
 
   // ── Totals ──────────────────────────────────────────────────────────────
@@ -53,7 +59,7 @@ export default {
 
   // ── Settings dialog ─────────────────────────────────────────────────────
   /** Settings dialog header */
-  'settings.title': 'Conversion Settings',
+  'settings.title': 'Settings',
   /** PNG → WebP toggle label */
   'settings.png-to-webp': 'Convert PNG → WebP',
   /** JPG → WebP toggle label */
@@ -61,7 +67,11 @@ export default {
   /** TIFF → JPG toggle label */
   'settings.tiff-to-jpg': 'Convert TIFF → JPG (instead of WebP)',
   /** Hint below toggles */
-  'settings.apply-hint': 'Changes apply on next Refresh.',
+  'settings.apply-hint': 'The list updates as soon as you change a conversion.',
+  /** Label of the select that sets how many images a batch processes in parallel */
+  'settings.concurrency': 'Images processed at the same time',
+  /** Hint below the concurrency label */
+  'settings.concurrency-hint': 'Higher is faster but uses more memory and bandwidth.',
 
   // ── Confirmation dialog ─────────────────────────────────────────────────
   /** Confirm dialog header */
@@ -100,16 +110,22 @@ export default {
   'asset.reduction': ' (−{{percent}}%)',
   /** Width reduction badge ({{oldWidth}}px → {{newWidth}}px) */
   'asset.width-reduced': '{{oldWidth}}px → {{newWidth}}px',
-  /** Skip message when the re-encoded file is not smaller ({{newSize}}, {{oldSize}} MB) */
+  /** Skip message when the re-encoded file is larger ({{newSize}}, {{oldSize}} MB) */
   'asset.skip-not-smaller':
-    'Skipped: re-encoded file ({{newSize}} MB) is not smaller than the original ({{oldSize}} MB).',
+    'Skipped: re-encoded file ({{newSize}} MB) is larger than the original ({{oldSize}} MB).',
   /** Warning when the old asset is still referenced and could not be deleted */
   'asset.refs-remaining':
     'Replaced, but the original asset is still referenced and was kept to avoid broken links.',
   /** Process button */
   'asset.process': 'Process',
+  /** Accessible label of the process button ({{name}} = file name) */
+  'asset.process-label': 'Process {{name}}',
   /** Done badge */
   'asset.done': 'Done',
+  /** Skipped badge */
+  'asset.skipped': 'Skipped',
   /** Retry button */
   'asset.retry': 'Retry',
+  /** Accessible label of the retry button ({{name}} = file name) */
+  'asset.retry-label': 'Retry {{name}}',
 }

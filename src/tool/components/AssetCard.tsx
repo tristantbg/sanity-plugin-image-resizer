@@ -63,6 +63,7 @@ function statusTone(status: ProcessStatus) {
     done: 'positive',
     error: 'critical',
     processing: 'primary',
+    skipped: 'default',
     idle: 'default',
   }
   return map[status]
@@ -73,19 +74,23 @@ function AssetCardComponent({
   asset,
   onProcess,
   settings,
+  disabled,
 }: {
   asset: ImageAsset
   onProcess: (asset: ImageAsset) => void
   settings: ConversionSettings
+  /** Set during a batch run, whose queue already includes this asset */
+  disabled: boolean
 }) {
   const {t} = useTranslation(imageResizerLocaleNamespace)
+  const name = asset.originalFilename || asset._id
   const isDone = asset.status === 'done' && Boolean(asset.newUrl)
   const thumbUrl = isDone ? asset.newUrl! : asset.url
   const sizeReduction =
     isDone && asset.newSize != null ? Math.round((1 - asset.newSize / asset.size) * 100) : null
 
   return (
-    <Card tone={statusTone(asset.status)} padding={3} radius={3} border style={{width: '100%'}}>
+    <Card tone={statusTone(asset.status)} padding={3} radius={3} border>
       <Flex gap={3} align="center">
         {/* Thumbnail — 64×64 with 2× source for retina */}
         <Card
@@ -97,8 +102,9 @@ function AssetCardComponent({
         >
           <img
             src={`${thumbUrl}?w=128&h=128&fit=crop&auto=format`}
-            alt={asset.originalFilename || ''}
+            alt=""
             loading="lazy"
+            decoding="async"
             style={{
               display: 'block',
               width: 64,
@@ -112,9 +118,7 @@ function AssetCardComponent({
         <Stack gap={2} flex={1} style={{minWidth: 0}}>
           <Box style={{width: '100%', minWidth: 0}}>
             <Text size={1} weight="semibold" textOverflow="ellipsis">
-              {isDone
-                ? asset.newFilename || asset.originalFilename || asset._id
-                : asset.originalFilename || asset._id}
+              {isDone ? asset.newFilename || name : name}
             </Text>
           </Box>
           {isDone ? (
@@ -156,8 +160,8 @@ function AssetCardComponent({
               </Text>
             </>
           )}
-          {asset.status === 'error' && asset.error && (
-            <Text size={1} accent style={{wordBreak: 'break-word'}}>
+          {asset.error && (
+            <Text size={1} weight="medium" style={{wordBreak: 'break-word'}}>
               {asset.error}
             </Text>
           )}
@@ -168,6 +172,8 @@ function AssetCardComponent({
           {asset.status === 'idle' && (
             <Button
               text={t('asset.process')}
+              aria-label={t('asset.process-label', {name})}
+              disabled={disabled}
               mode="ghost"
               tone="primary"
               onClick={() => onProcess(asset)}
@@ -179,9 +185,12 @@ function AssetCardComponent({
               {t('asset.done')}
             </Badge>
           )}
+          {asset.status === 'skipped' && <Badge fontSize={1}>{t('asset.skipped')}</Badge>}
           {asset.status === 'error' && (
             <Button
               text={t('asset.retry')}
+              aria-label={t('asset.retry-label', {name})}
+              disabled={disabled}
               mode="ghost"
               tone="critical"
               onClick={() => onProcess(asset)}
