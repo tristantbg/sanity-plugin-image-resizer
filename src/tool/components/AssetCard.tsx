@@ -36,13 +36,12 @@ function ViolationBadge({
   asset,
   type,
   settings,
-  t,
 }: {
   asset: ImageAsset
   type: Violation
   settings: ConversionSettings
-  t: (key: string, params?: Record<string, unknown>) => string
 }) {
+  const {t} = useTranslation(imageResizerLocaleNamespace)
   let label: string
   if (type === 'format') {
     label = formatViolationLabel(asset, settings, t)
@@ -146,7 +145,7 @@ function AssetCardComponent({
             <>
               <Flex gap={2} wrap="wrap">
                 {asset.violations.map((v) => (
-                  <ViolationBadge key={v} asset={asset} type={v} settings={settings} t={t} />
+                  <ViolationBadge key={v} asset={asset} type={v} settings={settings} />
                 ))}
               </Flex>
               <Text size={1} muted style={{wordBreak: 'break-word'}}>

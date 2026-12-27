@@ -1,12 +1,6 @@
 allowBuilds:
   esbuild: true
 
-# @sanity/plugin-kit 10.1.1 (latest) still pins these peers; build + verify-package pass on the newer majors.
-peerDependencyRules:
-  allowedVersions:
-    '@sanity/plugin-kit>@sanity/pkg-utils': '14'
-    '@sanity/plugin-kit>oxfmt': '0.80'
-
 # Dev-only, via @sanity/plugin-kit > yalc, which needs glob 7's callback API (glob 9+ would break `pnpm dev`).
 allowedDeprecatedVersions:
   glob: '7'

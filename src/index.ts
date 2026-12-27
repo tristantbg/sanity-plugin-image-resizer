@@ -1,3 +1,5 @@
+import '@sanity/ui/styles.css'
+
 export {imageResizerPlugin} from './plugin'
 
 export type {ImageResizerOptions} from './helpers'

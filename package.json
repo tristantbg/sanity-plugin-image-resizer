@@ -4,7 +4,8 @@
     "description": "Sanity Studio tool to batch-optimise image assets — resize, compress and convert formats",
     "keywords": [
         "sanity",
-        "sanity-plugin"
+        "sanity-plugin",
+        "sanity-studio-plugin"
     ],
     "homepage": "https://github.com/tristantbg/sanity-plugin-image-resizer#readme",
     "bugs": {
@@ -20,7 +21,9 @@
         "dist"
     ],
     "type": "module",
-    "sideEffects": false,
+    "sideEffects": [
+        "./dist/index.js"
+    ],
     "types": "./dist/index.d.ts",
     "exports": {
         ".": {
@@ -45,31 +48,31 @@
         "watch": "pkg-utils watch --strict"
     },
     "dependencies": {
-        "@sanity/icons": "^5.4.0",
-        "@sanity/ui": "^4.4.13"
+        "@sanity/icons": "^5.4.1",
+        "@sanity/ui": "^4.4.17"
     },
     "devDependencies": {
-        "@sanity/pkg-utils": "^14.1.0",
-        "@sanity/plugin-kit": "^10.1.1",
-        "@types/react": "^19.3.3",
-        "oxfmt": "^0.80.0",
-        "oxlint": "^1.95.0",
-        "oxlint-tsgolint": "^7.0.2009",
+        "@sanity/pkg-utils": "^14.3.7",
+        "@sanity/plugin-kit": "^12.3.0",
+        "@types/react": "^19.3.4",
+        "oxfmt": "^0.84.0",
+        "oxlint": "^1.99.0",
+        "oxlint-tsgolint": "^7.1.2000",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
-        "sanity": "^6.25.0",
+        "sanity": "^7.1.0",
         "styled-components": "6.7.0",
-        "typescript": "^7.0.2"
+        "typescript": "^7.1.2"
     },
     "peerDependencies": {
-        "react": "^18 || ^19",
+        "react": "^19.2.2",
         "sanity": "^6.25.0 || ^7"
     },
     "browserslist": "extends @sanity/browserslist-config",
     "engines": {
-        "node": ">=20.19 <22 || >=22.12"
+        "node": ">=22.12"
     },
-    "packageManager": "pnpm@12.24.0+sha512.5f90f50a48aa40f01dc43bd3acb528922fd899d3b909015fdb23af73bb31c578f29ceb29be9a4d6f0146adb34206aac332796043cc5024b815ef76288cbac767",
+    "packageManager": "pnpm@12.31.0",
     "sanityPlugin": {
         "verifyPackage": {
             "eslintImports": false,
