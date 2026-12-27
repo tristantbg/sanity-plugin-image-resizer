@@ -18,6 +18,17 @@ Batch-resize image assets in your Sanity dataset. Scans all `sanity.imageAsset` 
 - **Configurable** — override accepted types, max size and max width from plugin config
 - **Validation helper** — export a `validateImageSize` custom validator for your schemas
 
+## Before you start
+
+**Processing an image permanently deletes the original.** There is no undo, so back up your dataset first:
+
+```sh
+npx sanity dataset export production backup.tar.gz
+```
+
+- The new image has a new asset ID and URL. References inside the dataset are updated for you, but image URLs hard-coded elsewhere are not.
+- Title, description, alt text, credit line, source and [sanity-plugin-media](https://www.npmjs.com/package/sanity-plugin-media) tags are copied to the new image. Other custom data on the asset is not.
+
 ## Installation
 
 ```sh
@@ -70,21 +81,29 @@ export default defineType({
 
 1. Open your Sanity Studio.
 2. Navigate to the **Image Resizer** tool in the Studio sidebar.
-3. The tool automatically scans all image assets and shows those violating constraints.
+3. The tool scans your image assets and lists those worth optimising, largest first, up to 500 at a time. If there are more, process these and click **Refresh**.
 4. Click **Process All** to batch-resize, or process individual assets.
-5. Use the ⚙ Settings button to toggle PNG → WebP, JPG → WebP and TIFF → JPG conversions, and to choose how many images a batch processes at the same time (3 by default). These settings are saved in your browser.
+
+Use the ⚙ Settings button to change these. They are saved in your browser:
+
+| Setting                              | Default |
+| ------------------------------------ | ------- |
+| Convert PNG → WebP                   | Off     |
+| Convert JPG → WebP                   | Off     |
+| Convert TIFF → JPG (instead of WebP) | Off     |
+| Images processed at the same time    | 3       |
 
 ## Configuration options
 
-| Option          | Type     | Default                                          | Description                           |
-| --------------- | -------- | ------------------------------------------------ | ------------------------------------- |
-| `imageAccept`   | `string` | `'image/jpeg, image/png, image/gif, image/webp'` | Accepted MIME types (comma-separated) |
-| `imageMaxSize`  | `number` | `20000000` (20 MB)                               | Max file size in bytes                |
-| `imageMaxWidth` | `number` | `6000`                                           | Max image width in pixels             |
+| Option          | Type     | Default                                          | Description                                                                                   |
+| --------------- | -------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `imageAccept`   | `string` | `'image/jpeg, image/png, image/gif, image/webp'` | MIME types `validateImageSize` accepts (comma-separated). Does not change what the tool scans |
+| `imageMaxSize`  | `number` | `20000000` (20 MB)                               | Max file size in bytes, for the tool and `validateImageSize`                                  |
+| `imageMaxWidth` | `number` | `6000`                                           | Max width in pixels, applied when the tool re-encodes an image                                |
 
-## License
+## Translations
 
-[MIT](LICENSE) © Tristan Bagot
+The interface is in English. To translate it, add a [locale resource bundle](https://www.sanity.io/docs/studio/localizing-studio-ui) for the `image-resizer` namespace to your Studio config. The strings are in [src/i18n/resources.ts](src/i18n/resources.ts).
 
 ## Develop & test
 
@@ -93,3 +112,16 @@ with default configuration for build & watch scripts.
 
 See [Testing a plugin in Sanity Studio](https://github.com/sanity-io/plugin-kit#testing-a-plugin-in-sanity-studio)
 on how to run this plugin with hotreload in the studio.
+
+### Releasing
+
+```sh
+npm version patch # or minor, major
+git push --follow-tags
+```
+
+Pushing a `v*` tag runs [publish.yml](.github/workflows/publish.yml), which tests, builds and publishes the package to npm.
+
+## License
+
+[MIT](LICENSE) © Tristan Bagot
