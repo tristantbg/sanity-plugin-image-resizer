@@ -238,6 +238,41 @@ export function isLargerThanOriginal(
   return asset.mimeType !== 'image/tiff' && newSize > asset.size
 }
 
+// ─── skipped images ─────────────────────────────────────────────────────────
+
+const KV_SKIPPED_KEY = 'image-resizer-skipped'
+
+/**
+ * Identifies a skip: the image plus the plugin options it was skipped under, so
+ * changing an option offers the image again. The conversion toggles are left
+ * out because only → WebP conversions can skip, and turning one off already
+ * stops flagging the image.
+ */
+export function skipKey(assetId: string): string {
+  return `${assetId}|${IMAGE_MAX_SIZE}|${IMAGE_MAX_WIDTH}`
+}
+
+/** Reads the `skipKey`s of every image skipped in this browser. */
+export function loadSkipped(): Set<unknown> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(KV_SKIPPED_KEY) ?? '[]')
+    if (Array.isArray(parsed)) return new Set(parsed)
+  } catch {
+    // ignore corrupt data
+  }
+  return new Set()
+}
+
+/** Leaves an image out of the next scans, until a plugin option changes. */
+export function rememberSkipped(assetId: string): void {
+  try {
+    const skipped = loadSkipped().add(skipKey(assetId))
+    localStorage.setItem(KV_SKIPPED_KEY, JSON.stringify([...skipped]))
+  } catch {
+    // Storage full or blocked: the image is simply listed again next time
+  }
+}
+
 // ─── reference re-linking ────────────────────────────────────────────────────
 
 /** A patch value that replaces a reference while preserving its other keys. */

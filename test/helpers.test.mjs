@@ -6,7 +6,10 @@ import {
   buildScanFilter,
   DEFAULT_SETTINGS,
   isLargerThanOriginal,
+  loadSkipped,
   processImage,
+  rememberSkipped,
+  skipKey,
   validateImageSize,
 } from '../src/helpers.ts'
 
@@ -131,3 +134,55 @@ for (const {name, asset, expected} of [
     assert.match(JSON.stringify(result), expected)
   })
 }
+
+/** Replaces the browser storage; pass `setItem` to simulate a failing one. */
+function stubStorage(initial, setItem) {
+  const data = new Map(initial)
+  const storage = {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: setItem ?? ((key, value) => data.set(key, value)),
+  }
+  Object.defineProperty(globalThis, 'localStorage', {value: storage, configurable: true})
+}
+
+test('remembers every skipped image across scans', () => {
+  stubStorage()
+  rememberSkipped('image-a')
+  rememberSkipped('image-b')
+
+  const skipped = loadSkipped()
+
+  assert.equal(skipped.has(skipKey('image-a')), true)
+  assert.equal(skipped.has(skipKey('image-b')), true)
+  assert.equal(skipped.has(skipKey('image-c')), false)
+})
+
+for (const changed of [{imageMaxSize: BUDGET + 1}, {imageMaxWidth: 3000}]) {
+  test(`offers a skipped image again once ${Object.keys(changed)[0]} changes`, (t) => {
+    t.after(() => applyConfig({imageMaxSize: BUDGET}))
+    stubStorage()
+    rememberSkipped('image-a')
+
+    applyConfig({imageMaxSize: BUDGET, ...changed})
+    assert.equal(loadSkipped().has(skipKey('image-a')), false)
+
+    applyConfig({imageMaxSize: BUDGET})
+    assert.equal(loadSkipped().has(skipKey('image-a')), true)
+  })
+}
+
+for (const corrupt of ['not json', '{"a":1}', 'null']) {
+  test(`treats corrupt skipped data as empty: ${corrupt}`, () => {
+    stubStorage([['image-resizer-skipped', corrupt]])
+
+    assert.equal(loadSkipped().size, 0)
+  })
+}
+
+test('a full storage does not make a skip fail', () => {
+  stubStorage([], () => {
+    throw new Error('QuotaExceededError')
+  })
+
+  assert.doesNotThrow(() => rememberSkipped('image-a'))
+})

@@ -12,7 +12,7 @@ Batch-resize image assets in your Sanity dataset. Scans all `sanity.imageAsset` 
 - **Batch processing** — process all flagged assets in parallel (1 to 10 at the same time), with a confirmation step, live progress bar and reclaimed-space totals
 - **Status filter** — show only the pending, processing, done, skipped or failed assets
 - **Animation-safe** — GIFs over the size budget are listed but never re-encoded, because the Image API can silently reduce a large animation to its first frame
-- **Never larger** — a JPG or PNG whose converted version would be bigger is skipped and the original is kept
+- **Never larger** — a JPG or PNG whose converted version would be bigger is skipped and the original is kept. Skipped images are left out of later scans until you change `imageMaxSize` or `imageMaxWidth`
 - **Media Library aware** — images linked from a Sanity Media Library are left out of the scan, so their link is never broken
 - **Atomic reference patching** — re-links every referencing document in a single transaction and only deletes the original once it is no longer referenced (so links can never be orphaned)
 - **Configurable** — override accepted types, max size and max width from plugin config
@@ -84,7 +84,7 @@ export default defineType({
 3. The tool scans your image assets and lists those worth optimising, largest first, up to 500 at a time. If there are more, process these and click **Refresh**.
 4. Click **Process All** to batch-resize, or process individual assets.
 
-Use the ⚙ Settings button to change these. They are saved in your browser:
+Use the ⚙ Settings button to change these. They are saved in your browser, and so is the list of skipped images:
 
 | Setting                              | Default |
 | ------------------------------------ | ------- |

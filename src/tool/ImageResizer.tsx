@@ -35,7 +35,10 @@ import {
   copyAssetMetadata,
   getViolations,
   isLargerThanOriginal,
+  loadSkipped,
   processImage,
+  rememberSkipped,
+  skipKey,
 } from '../helpers'
 import {imageResizerLocaleNamespace} from '../i18n'
 import {AssetCard} from './components/AssetCard'
@@ -167,11 +170,14 @@ export function ImageResizerView() {
     setScanError(null)
     try {
       const filter = buildScanFilter({pngToWebp, jpgToWebp})
+      // Fetch as many extra as could be left out, so skipped images never use
+      // up the scan limit and hide the ones behind them.
+      const skipped = loadSkipped()
       // The list is essential; the count only feeds the truncation banner, so a
       // failing count must never blank an otherwise-successful scan.
       const [listRes, countRes] = await Promise.allSettled([
         client.fetch<Omit<ImageAsset, 'violations' | 'status'>[]>(
-          `*[_type == "sanity.imageAsset" && (${filter})] | order(size desc) [0...${SCAN_LIMIT}] {
+          `*[_type == "sanity.imageAsset" && (${filter})] | order(size desc) [0...${SCAN_LIMIT + skipped.size}] {
             _id, url, originalFilename, mimeType, size,
             "width": metadata.dimensions.width
           }`,
@@ -181,9 +187,11 @@ export function ImageResizerView() {
       if (scan !== scanRef.current) return
       if (listRes.status === 'rejected') throw listRes.reason
       const raw = listRes.value
-      setTotalMatches(countRes.status === 'fulfilled' ? (countRes.value ?? raw.length) : raw.length)
+      const kept = raw.filter((a) => !skipped.has(skipKey(a._id)))
+      const total = countRes.status === 'fulfilled' ? (countRes.value ?? raw.length) : raw.length
+      setTotalMatches(total - (raw.length - kept.length))
       setAssets(
-        raw.map((a): ImageAsset =>
+        kept.slice(0, SCAN_LIMIT).map((a): ImageAsset =>
           Object.assign(a, {
             violations: getViolations(a, {pngToWebp, jpgToWebp}),
             status: 'idle' as const,
@@ -236,6 +244,7 @@ export function ImageResizerView() {
 
         // Stop before anything is uploaded or deleted
         if (isLargerThanOriginal(asset, blob.size)) {
+          rememberSkipped(asset._id)
           updateAsset(asset._id, {
             status: 'skipped',
             error: t('asset.skip-not-smaller', {
