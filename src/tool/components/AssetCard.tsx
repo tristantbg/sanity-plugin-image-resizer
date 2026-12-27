@@ -64,6 +64,7 @@ function statusTone(status: ProcessStatus) {
     error: 'critical',
     processing: 'primary',
     skipped: 'default',
+    hidden: 'default',
     idle: 'default',
   }
   return map[status]
@@ -84,6 +85,7 @@ function AssetCardComponent({
 }) {
   const {t} = useTranslation(imageResizerLocaleNamespace)
   const name = asset.originalFilename || asset._id
+  const note = asset.status === 'hidden' ? t('asset.skipped-earlier') : asset.error
   const isDone = asset.status === 'done' && Boolean(asset.newUrl)
   const thumbUrl = isDone ? asset.newUrl! : asset.url
   const sizeReduction =
@@ -160,9 +162,9 @@ function AssetCardComponent({
               </Text>
             </>
           )}
-          {asset.error && (
+          {note && (
             <Text size={1} weight="medium" style={{wordBreak: 'break-word'}}>
-              {asset.error}
+              {note}
             </Text>
           )}
         </Stack>
@@ -185,7 +187,9 @@ function AssetCardComponent({
               {t('asset.done')}
             </Badge>
           )}
-          {asset.status === 'skipped' && <Badge fontSize={1}>{t('asset.skipped')}</Badge>}
+          {(asset.status === 'skipped' || asset.status === 'hidden') && (
+            <Badge fontSize={1}>{t('asset.skipped')}</Badge>
+          )}
           {asset.status === 'error' && (
             <Button
               text={t('asset.retry')}

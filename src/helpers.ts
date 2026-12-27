@@ -13,7 +13,8 @@ export interface ImageResizerOptions {
 }
 
 export type Violation = 'format' | 'width' | 'size'
-export type ProcessStatus = 'idle' | 'processing' | 'done' | 'skipped' | 'error'
+/** `hidden` is an image skipped in an earlier scan: only listed on request */
+export type ProcessStatus = 'idle' | 'processing' | 'done' | 'skipped' | 'hidden' | 'error'
 
 /** User-configurable format conversion toggles */
 export interface ConversionSettings {
@@ -271,6 +272,28 @@ export function rememberSkipped(assetId: string): void {
   } catch {
     // Storage full or blocked: the image is simply listed again next time
   }
+}
+
+/**
+ * Turns scan results into list entries: up to `limit` images to process, then
+ * the ones skipped earlier.
+ */
+export function toImageAssets(
+  raw: Omit<ImageAsset, 'violations' | 'status'>[],
+  skipped: Set<unknown>,
+  settings: ScanSettings,
+  limit: number,
+): ImageAsset[] {
+  const assets = raw.map((a): ImageAsset =>
+    Object.assign(a, {
+      violations: getViolations(a, settings),
+      status: skipped.has(skipKey(a._id)) ? ('hidden' as const) : ('idle' as const),
+    }),
+  )
+  return [
+    ...assets.filter((a) => a.status === 'idle').slice(0, limit),
+    ...assets.filter((a) => a.status === 'hidden'),
+  ]
 }
 
 // ─── reference re-linking ────────────────────────────────────────────────────

@@ -23,7 +23,7 @@ export default {
   'action.settings': 'Settings',
 
   // ── Status filter ───────────────────────────────────────────────────────
-  /** Shows every asset ({{count}} = number) */
+  /** Shows every asset except those skipped earlier ({{count}} = number) */
   'status.all': 'All {{count}}',
   /** Shows pending assets only */
   'status.pending': '{{count}} pending',
@@ -33,6 +33,8 @@ export default {
   'status.done': '{{count}} done',
   /** Shows assets kept as they are because re-encoding made them larger */
   'status.skipped': '{{count}} skipped',
+  /** Shows assets skipped in an earlier scan, which are left out of the list */
+  'status.hidden': '{{count}} skipped earlier',
   /** Shows failed assets only */
   'status.failed': '{{count}} failed',
 
@@ -113,6 +115,8 @@ export default {
   /** Skip message when the re-encoded file is larger ({{newSize}}, {{oldSize}} MB) */
   'asset.skip-not-smaller':
     'Skipped: re-encoded file ({{newSize}} MB) is larger than the original ({{oldSize}} MB).',
+  /** Shown on an asset skipped in an earlier scan */
+  'asset.skipped-earlier': 'Skipped earlier: the re-encoded file was larger than the original.',
   /** Warning when the old asset is still referenced and could not be deleted */
   'asset.refs-remaining':
     'Replaced, but the original asset is still referenced and was kept to avoid broken links.',

@@ -10,6 +10,7 @@ import {
   processImage,
   rememberSkipped,
   skipKey,
+  toImageAssets,
   validateImageSize,
 } from '../src/helpers.ts'
 
@@ -185,4 +186,26 @@ test('a full storage does not make a skip fail', () => {
   })
 
   assert.doesNotThrow(() => rememberSkipped('image-a'))
+})
+
+test('lists images skipped earlier after the pending ones, without using up the limit', () => {
+  const png = (_id) => ({_id, mimeType: 'image/png', size: 1, width: 1})
+  const skipped = new Set([skipKey('image-a'), skipKey('image-c')])
+
+  const assets = toImageAssets(
+    ['image-a', 'image-b', 'image-c', 'image-d', 'image-e'].map(png),
+    skipped,
+    {pngToWebp: true, jpgToWebp: false},
+    2,
+  )
+
+  assert.deepEqual(
+    assets.map((a) => [a._id, a.status, a.violations]),
+    [
+      ['image-b', 'idle', ['format']],
+      ['image-d', 'idle', ['format']],
+      ['image-a', 'hidden', ['format']],
+      ['image-c', 'hidden', ['format']],
+    ],
+  )
 })

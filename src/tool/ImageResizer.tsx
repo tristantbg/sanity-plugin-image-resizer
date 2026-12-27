@@ -33,12 +33,11 @@ import {
   buildReplacementPatch,
   buildScanFilter,
   copyAssetMetadata,
-  getViolations,
   isLargerThanOriginal,
   loadSkipped,
   processImage,
   rememberSkipped,
-  skipKey,
+  toImageAssets,
 } from '../helpers'
 import {imageResizerLocaleNamespace} from '../i18n'
 import {AssetCard} from './components/AssetCard'
@@ -67,6 +66,7 @@ const STATUS_FILTERS = [
   {status: 'processing', label: 'status.processing', tone: 'primary'},
   {status: 'done', label: 'status.done', tone: 'positive'},
   {status: 'skipped', label: 'status.skipped', tone: 'default'},
+  {status: 'hidden', label: 'status.hidden', tone: 'default'},
   {status: 'error', label: 'status.failed', tone: 'critical'},
 ] as const
 
@@ -170,8 +170,8 @@ export function ImageResizerView() {
     setScanError(null)
     try {
       const filter = buildScanFilter({pngToWebp, jpgToWebp})
-      // Fetch as many extra as could be left out, so skipped images never use
-      // up the scan limit and hide the ones behind them.
+      // Fetch as many extra as were skipped, so those never use up the scan
+      // limit and push out the images behind them.
       const skipped = loadSkipped()
       // The list is essential; the count only feeds the truncation banner, so a
       // failing count must never blank an otherwise-successful scan.
@@ -187,17 +187,8 @@ export function ImageResizerView() {
       if (scan !== scanRef.current) return
       if (listRes.status === 'rejected') throw listRes.reason
       const raw = listRes.value
-      const kept = raw.filter((a) => !skipped.has(skipKey(a._id)))
-      const total = countRes.status === 'fulfilled' ? (countRes.value ?? raw.length) : raw.length
-      setTotalMatches(total - (raw.length - kept.length))
-      setAssets(
-        kept.slice(0, SCAN_LIMIT).map((a): ImageAsset =>
-          Object.assign(a, {
-            violations: getViolations(a, {pngToWebp, jpgToWebp}),
-            status: 'idle' as const,
-          }),
-        ),
-      )
+      setTotalMatches(countRes.status === 'fulfilled' ? (countRes.value ?? raw.length) : raw.length)
+      setAssets(toImageAssets(raw, skipped, {pngToWebp, jpgToWebp}, SCAN_LIMIT))
     } catch (err: unknown) {
       setScanError(err instanceof Error ? err.message : String(err))
       setAssets([])
@@ -360,17 +351,20 @@ export function ImageResizerView() {
   /** Aggregated counts + totals computed in a single pass. */
   const counts = useMemo(() => {
     const acc = {
-      all: assets.length,
+      all: 0,
       idle: 0,
       processing: 0,
       done: 0,
       skipped: 0,
+      hidden: 0,
       error: 0,
       flaggedBytes: 0,
       reclaimedBytes: 0,
     }
     for (const a of assets) {
       acc[a.status]++
+      if (a.status === 'hidden') continue
+      acc.all++
       acc.flaggedBytes += a.size
       if (a.newSize != null) acc.reclaimedBytes += Math.max(0, a.size - a.newSize)
     }
@@ -396,7 +390,9 @@ export function ImageResizerView() {
   // A filter that no longer matches anything falls back to showing everything.
   const activeFilter = counts[statusFilter] > 0 ? statusFilter : 'all'
   const visibleAssets =
-    activeFilter === 'all' ? assets : assets.filter((a) => a.status === activeFilter)
+    activeFilter === 'all'
+      ? assets.filter((a) => a.status !== 'hidden')
+      : assets.filter((a) => a.status === activeFilter)
 
   // ── navigation guards ───────────────────────────────────────────────────
 
@@ -495,7 +491,7 @@ export function ImageResizerView() {
                   <Text size={1} weight="medium">
                     {t('totals.flagged', {
                       size: mb(counts.flaggedBytes),
-                      count: assets.length,
+                      count: counts.all,
                     })}
                   </Text>
                   {counts.reclaimedBytes > 0 && (
@@ -509,7 +505,7 @@ export function ImageResizerView() {
                 <Flex gap={1} wrap="wrap">
                   {STATUS_FILTERS.map(
                     ({status, label, tone}) =>
-                      counts[status] > 0 && (
+                      (status === 'all' || counts[status] > 0) && (
                         <Button
                           key={status}
                           text={t(label, {count: counts[status]})}
@@ -565,8 +561,8 @@ export function ImageResizerView() {
           <Card padding={3} radius={3} tone="caution" border>
             <Text size={1}>
               {t('state.truncated', {
-                shown: assets.length,
-                total: totalMatches,
+                shown: counts.all,
+                total: totalMatches - counts.hidden,
               })}
             </Text>
           </Card>
@@ -587,7 +583,7 @@ export function ImageResizerView() {
               <Text align="center">{t('state.scan-error', {message: scanError})}</Text>
             </Flex>
           </Card>
-        ) : assets.length === 0 ? (
+        ) : visibleAssets.length === 0 ? (
           <Card padding={5} radius={3} tone="positive" border>
             <Flex justify="center" align="center" gap={3}>
               <Text size={2}>
