@@ -35,6 +35,7 @@ import {
   copyAssetMetadata,
   formatSize,
   isLargerThanOriginal,
+  isUnprocessable,
   loadSettings,
   loadSkipped,
   processImage,
@@ -71,6 +72,10 @@ const STATUS_FILTERS = [
   {status: 'error', label: 'status.failed', tone: 'critical'},
 ] as const
 
+/** Skipped now or in an earlier scan, and worth another try (the ones whose card has a Retry button). */
+const isRetryable = (a: ImageAsset) =>
+  (a.status === 'skipped' || a.status === 'hidden') && !isUnprocessable(a.mimeType)
+
 /**
  * Studio tool that scans all image assets for constraint violations
  * (TIFF format, oversized filesize, and over-wide images that are *also*
@@ -93,7 +98,8 @@ export function ImageResizerView() {
   /** Settings the plugin options let editors change */
   const editable = CONFIG.editorSettings
   const [showSettings, setShowSettings] = useState(false)
-  const [showConfirm, setShowConfirm] = useState(false)
+  /** Batch waiting for confirmation: the pending images, or the skipped ones to retry */
+  const [confirmBatch, setConfirmBatch] = useState<'pending' | 'skipped' | null>(null)
 
   /** Applies one choice of the editor and saves it in their browser. */
   const setSetting = <K extends EditorSetting>(key: K, value: ToolSettings[K]) => {
@@ -273,34 +279,47 @@ export function ImageResizerView() {
   // ── batch processing ────────────────────────────────────────────────────
 
   /**
-   * Processes all pending / failed assets with up to `concurrency`
-   * tasks running in parallel using a simple worker-pool pattern.
+   * Processes all pending / failed assets (or, with `retrySkipped`, the
+   * skipped ones) with up to `concurrency` tasks running in parallel using a
+   * simple worker-pool pattern.
    */
-  const processAll = useCallback(async () => {
-    cancelRef.current = false
-    const pending = assetsRef.current.filter((a) => a.status === 'idle' || a.status === 'error')
-    if (pending.length === 0) return
+  const processAll = useCallback(
+    async (retrySkipped: boolean) => {
+      cancelRef.current = false
+      const pending = assetsRef.current.filter(
+        retrySkipped ? isRetryable : (a) => a.status === 'idle' || a.status === 'error',
+      )
+      if (pending.length === 0) return
 
-    setBatchIds(new Set(pending.map((a) => a._id)))
-    setBatchTotal(pending.length)
-    setStopping(false)
-    setProcessingAll(true)
-
-    let idx = 0
-    const next = async (): Promise<void> => {
-      while (idx < pending.length) {
-        if (cancelRef.current) break
-        const asset = pending[idx++]
-        // oxlint-disable-next-line no-await-in-loop -- worker pulls jobs sequentially
-        await processAsset(asset)
+      const ids = new Set(pending.map((a) => a._id))
+      // Back to pending, or the progress bar would count them as already done
+      if (retrySkipped) {
+        setAssets((prev) =>
+          prev.map((a) => (ids.has(a._id) ? {...a, status: 'idle', error: undefined} : a)),
+        )
       }
-    }
+      setBatchIds(ids)
+      setBatchTotal(pending.length)
+      setStopping(false)
+      setProcessingAll(true)
 
-    // Spawn `concurrency` workers that all pull from the same queue
-    await Promise.all(Array.from({length: concurrency}, () => next()))
+      let idx = 0
+      const next = async (): Promise<void> => {
+        while (idx < pending.length) {
+          if (cancelRef.current) break
+          const asset = pending[idx++]
+          // oxlint-disable-next-line no-await-in-loop -- worker pulls jobs sequentially
+          await processAsset(asset)
+        }
+      }
 
-    setProcessingAll(false)
-  }, [processAsset, concurrency])
+      // Spawn `concurrency` workers that all pull from the same queue
+      await Promise.all(Array.from({length: concurrency}, () => next()))
+
+      setProcessingAll(false)
+    },
+    [processAsset, concurrency],
+  )
 
   /** Cancels the batch queue (in-flight items finish, no new ones start). */
   const stopProcessing = useCallback(() => {
@@ -320,11 +339,13 @@ export function ImageResizerView() {
       skipped: 0,
       hidden: 0,
       error: 0,
+      retryable: 0,
       flaggedBytes: 0,
       reclaimedBytes: 0,
     }
     for (const a of assets) {
       acc[a.status]++
+      if (isRetryable(a)) acc.retryable++
       if (a.status === 'hidden') continue
       acc.all++
       acc.flaggedBytes += a.size
@@ -435,11 +456,19 @@ export function ImageResizerView() {
               onClick={fetchAssets}
               disabled={loading || busy}
             />
+            {counts.retryable > 0 && !processingAll && (
+              <Button
+                text={t('action.retry-skipped', {count: counts.retryable})}
+                mode="ghost"
+                onClick={() => setConfirmBatch('skipped')}
+                disabled={loading || busy}
+              />
+            )}
             {actionable > 0 && !processingAll && (
               <Button
                 text={t('action.process-all', {count: actionable})}
                 tone="primary"
-                onClick={() => setShowConfirm(true)}
+                onClick={() => setConfirmBatch('pending')}
                 disabled={loading || busy}
               />
             )}
@@ -572,11 +601,11 @@ export function ImageResizerView() {
       </Stack>
 
       {/* ── Confirmation dialog ────────────────────────────────────── */}
-      {showConfirm && (
+      {confirmBatch && (
         <Dialog
           id="image-resizer-confirm"
-          header={t('confirm.title')}
-          onClose={() => setShowConfirm(false)}
+          header={t(confirmBatch === 'skipped' ? 'confirm.title-retry' : 'confirm.title')}
+          onClose={() => setConfirmBatch(null)}
           width={1}
           footer={
             <Box padding={3}>
@@ -584,14 +613,18 @@ export function ImageResizerView() {
                 <Button
                   text={t('confirm.cancel')}
                   mode="ghost"
-                  onClick={() => setShowConfirm(false)}
+                  onClick={() => setConfirmBatch(null)}
                 />
                 <Button
-                  text={t('confirm.confirm')}
+                  text={
+                    confirmBatch === 'skipped'
+                      ? t('action.retry-skipped', {count: counts.retryable})
+                      : t('confirm.confirm')
+                  }
                   tone="critical"
                   onClick={() => {
-                    setShowConfirm(false)
-                    void processAll()
+                    setConfirmBatch(null)
+                    void processAll(confirmBatch === 'skipped')
                   }}
                 />
               </Flex>
@@ -599,7 +632,11 @@ export function ImageResizerView() {
           }
         >
           <Box padding={4}>
-            <Text>{t('confirm.body', {count: actionable})}</Text>
+            <Text>
+              {t('confirm.body', {
+                count: confirmBatch === 'skipped' ? counts.retryable : actionable,
+              })}
+            </Text>
           </Box>
         </Dialog>
       )}

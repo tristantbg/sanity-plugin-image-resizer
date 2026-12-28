@@ -15,6 +15,8 @@ export default {
   'action.refresh': 'Refresh',
   /** Process-all button label ({{count}} = number of pending assets) */
   'action.process-all': 'Process All ({{count}})',
+  /** Button that retries every skipped image, including those skipped earlier ({{count}} = number of them) */
+  'action.retry-skipped': 'Retry skipped ({{count}})',
   /** Button that stops the batch once the {{count}} images in progress are finished */
   'action.finish-ongoing': 'Stop after current ({{count}})',
   /** Same button once clicked, while the last {{count}} images finish */
@@ -82,6 +84,8 @@ export default {
   // ── Confirmation dialog ─────────────────────────────────────────────────
   /** Confirm dialog header */
   'confirm.title': 'Process all images?',
+  /** Confirm dialog header when retrying the skipped images */
+  'confirm.title-retry': 'Retry skipped images?',
   /** Confirm dialog body ({{count}} = number of assets) */
   'confirm.body':
     'This will re-encode and permanently delete {{count}} original asset(s), replacing every reference. This cannot be undone.',
