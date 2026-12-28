@@ -33,6 +33,7 @@ import {
   buildReplacementPatch,
   buildScanFilter,
   copyAssetMetadata,
+  formatSize,
   isLargerThanOriginal,
   loadSettings,
   loadSkipped,
@@ -69,8 +70,6 @@ const STATUS_FILTERS = [
   {status: 'hidden', label: 'status.hidden', tone: 'default'},
   {status: 'error', label: 'status.failed', tone: 'critical'},
 ] as const
-
-const mb = (bytes: number) => (bytes / 1e6).toFixed(1)
 
 /**
  * Studio tool that scans all image assets for constraint violations
@@ -198,9 +197,9 @@ export function ImageResizerView() {
         // Stop before anything is uploaded or deleted
         if (isLargerThanOriginal(asset, blob.size)) {
           const reason = t('asset.skip-not-smaller', {
-            // Two decimals: small files would often round to the same 0.1 MB
-            newSize: (blob.size / 1e6).toFixed(2),
-            oldSize: (asset.size / 1e6).toFixed(2),
+            // Extra digit: close sizes would often round to the same value
+            newSize: formatSize(blob.size, true),
+            oldSize: formatSize(asset.size, true),
           })
           rememberSkipped(asset, settings, reason)
           updateAsset(asset._id, {status: 'skipped', error: reason})
@@ -455,14 +454,14 @@ export function ImageResizerView() {
                 <Stack gap={2}>
                   <Text size={1} weight="medium">
                     {t('totals.flagged', {
-                      size: mb(counts.flaggedBytes),
+                      size: formatSize(counts.flaggedBytes),
                       count: counts.all,
                     })}
                   </Text>
                   {counts.reclaimedBytes > 0 && (
                     <Text size={1} muted>
                       {t('totals.reclaimed', {
-                        size: mb(counts.reclaimedBytes),
+                        size: formatSize(counts.reclaimedBytes),
                       })}
                     </Text>
                   )}

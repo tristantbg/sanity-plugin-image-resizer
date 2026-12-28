@@ -337,6 +337,17 @@ export function isLargerThanOriginal(
   return asset.mimeType !== 'image/tiff' && newSize > asset.size
 }
 
+/**
+ * File size for display: whole KB below 1 MB, else MB (decimal units).
+ * `precise` adds a digit, for two sizes that have to be told apart.
+ */
+export function formatSize(bytes: number, precise = false): string {
+  // 999 500 bytes would round up to "1000 KB", so MB starts there
+  return bytes < 999_500
+    ? `${(bytes / 1e3).toFixed(precise ? 1 : 0)} KB`
+    : `${(bytes / 1e6).toFixed(precise ? 2 : 1)} MB`
+}
+
 // ─── skipped images ─────────────────────────────────────────────────────────
 
 const KV_SKIPPED_KEY = 'image-resizer-skipped'

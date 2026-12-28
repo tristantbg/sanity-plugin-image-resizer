@@ -7,6 +7,7 @@ import {
   type ProcessStatus,
   type ToolSettings,
   type Violation,
+  formatSize,
   isUnprocessable,
 } from '../../helpers'
 import {imageResizerLocaleNamespace} from '../../i18n'
@@ -126,8 +127,8 @@ function AssetCardComponent({
             <>
               <Text size={1} muted style={{wordBreak: 'break-word'}}>
                 {t('asset.summary-done', {
-                  oldSize: (asset.size / 1e6).toFixed(1),
-                  newSize: (asset.newSize! / 1e6).toFixed(1),
+                  oldSize: formatSize(asset.size),
+                  newSize: formatSize(asset.newSize!),
                   reduction:
                     sizeReduction !== null && sizeReduction > 0
                       ? t('asset.reduction', {percent: sizeReduction})
@@ -155,7 +156,7 @@ function AssetCardComponent({
               </Flex>
               <Text size={1} muted style={{wordBreak: 'break-word'}}>
                 {t('asset.summary', {
-                  size: (asset.size / 1e6).toFixed(1),
+                  size: formatSize(asset.size),
                   width: asset.width,
                 })}
               </Text>

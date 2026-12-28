@@ -4,6 +4,7 @@ import {afterEach, mock, test} from 'node:test'
 import {
   applyConfig,
   buildScanFilter,
+  formatSize,
   isLargerThanOriginal,
   loadSettings,
   loadSkipped,
@@ -317,4 +318,13 @@ test('tries the configured quality steps only', async (t) => {
 
   await assert.rejects(processImage(URL_, 'image/jpeg', 800, loadSettings()), /Cannot compress/)
   assert.deepEqual(tried, ['85', '75'])
+})
+
+test('formatSize shows KB below 1 MB and MB from there', () => {
+  assert.equal(formatSize(37382), '37 KB')
+  assert.equal(formatSize(999_499), '999 KB')
+  assert.equal(formatSize(999_500), '1.0 MB')
+  assert.equal(formatSize(2_340_000), '2.3 MB')
+  assert.equal(formatSize(37382, true), '37.4 KB')
+  assert.equal(formatSize(2_340_000, true), '2.34 MB')
 })

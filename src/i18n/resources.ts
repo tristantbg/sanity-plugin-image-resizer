@@ -39,10 +39,10 @@ export default {
   'status.failed': '{{count}} failed',
 
   // ── Totals ──────────────────────────────────────────────────────────────
-  /** Aggregate size of all flagged assets ({{size}} MB across {{count}} assets) */
-  'totals.flagged': '{{size}} MB flagged across {{count}} assets',
-  /** Space reclaimed so far ({{size}} MB) */
-  'totals.reclaimed': '{{size}} MB reclaimed',
+  /** Aggregate size of all flagged assets ({{size}} includes its unit, e.g. "12.4 MB" or "640 KB") */
+  'totals.flagged': '{{size}} flagged across {{count}} assets',
+  /** Space reclaimed so far ({{size}} includes its unit) */
+  'totals.reclaimed': '{{size}} reclaimed',
 
   // ── Batch progress ──────────────────────────────────────────────────────
   /** Live batch progress ({{done}} of {{total}}) */
@@ -108,17 +108,17 @@ export default {
   'violation.width': '> {{maxWidth}}px',
   /** Violation badge: exceeds max size ({{maxSize}} = MB limit) */
   'violation.size': '> {{maxSize}} MB',
-  /** Asset size summary ({{size}} MB — {{width}}px wide) */
-  'asset.summary': '{{size}} MB — {{width}}px wide',
-  /** Asset done summary ({{oldSize}} MB → {{newSize}} MB — {{width}}px wide) */
-  'asset.summary-done': '{{oldSize}} MB → {{newSize}} MB{{reduction}} — {{width}}px wide',
+  /** Asset size summary ({{size}} includes its unit, e.g. "37 KB" or "2.3 MB") */
+  'asset.summary': '{{size}} — {{width}}px wide',
+  /** Asset done summary ({{oldSize}} and {{newSize}} include their unit) */
+  'asset.summary-done': '{{oldSize}} → {{newSize}}{{reduction}} — {{width}}px wide',
   /** Reduction percentage shown after size (e.g. " (−32%)") */
   'asset.reduction': ' (−{{percent}}%)',
   /** Width reduction badge ({{oldWidth}}px → {{newWidth}}px) */
   'asset.width-reduced': '{{oldWidth}}px → {{newWidth}}px',
-  /** Skip message when the re-encoded file is larger ({{newSize}}, {{oldSize}} MB) */
+  /** Skip message when the re-encoded file is larger ({{newSize}} and {{oldSize}} include their unit) */
   'asset.skip-not-smaller':
-    'Skipped: re-encoded file ({{newSize}} MB) is larger than the original ({{oldSize}} MB).',
+    'Skipped: re-encoded file ({{newSize}}) is larger than the original ({{oldSize}}).',
   /** Shown on an asset skipped in an earlier scan, when the reason was not saved */
   'asset.skipped-earlier': 'Skipped earlier: the re-encoded file was larger than the original.',
   /** Warning when the old asset is still referenced and could not be deleted */
